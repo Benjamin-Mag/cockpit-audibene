@@ -1,4 +1,5 @@
 import type { ActionResult, PatientData } from '../shared/types';
+import { formulaireDoctolib } from './doctolib-formulaire';
 import { REFERRER, fillById, fullName, listen, setVal, sleep } from './forms';
 
 interface Ctx {
@@ -10,16 +11,13 @@ interface Ctx {
   genderNull: string[];
 }
 
-// Deux formulaires : la réservation en ligne (page elle-même) et le front-desk
-// (formulaire dans l'iframe #agenda-iframe, même origine).
+
+// Deux formulaires : la réservation en ligne (page elle-même) et le front-desk (formulaire dans l'iframe #agenda-iframe).
 function getContext(): Ctx | null {
-  if (/\/admin\/front-desk\//i.test(location.href)) {
-    const iframe = document.getElementById('agenda-iframe') as HTMLIFrameElement | null;
-    if (!iframe) return null;
-    let doc: Document | null = null;
-    let win: Window | null = null;
-    try { doc = iframe.contentDocument; win = iframe.contentWindow; } catch { return null; }
-    if (!doc || !win || !doc.getElementById('patient.first_name')) return null;
+  const ou = formulaireDoctolib(document, location.href);
+  if (!ou) return null;
+  if (ou.agenda) {
+    const { doc, win } = ou;
     return {
       doc, win,
       ids: { referrer: 'referrer', first_name: 'patient.first_name', last_name: 'patient.last_name', maiden_name: 'patient.maiden_name', birthdate: 'patient.birthdate', place_of_birth_type: 'patient.place_of_birth_type', phone_number: 'patient.phone_number', email: 'patient.email', message: 'notes', address: 'patient.address', zipcode: 'patient.zipcode', city: 'patient.city' },
