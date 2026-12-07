@@ -9,7 +9,7 @@
   if (window.top !== window) return;
   // A newer copy takes the place of the one already in the page (extension reloaded without reloading Salesforce).
   // Shown in the panel, to tell which copy runs in the page; kept equal to the manifest (checked by the trial).
-  const VERSION = '0.11.0';
+  const VERSION = '0.12.0';
   const INSTANCE = Symbol.for('widgetMessages.instance');
   const EN_PAGE = Symbol.for('widgetMessages.version');
   const BASCULE = 'widget-messages:bascule';
@@ -268,6 +268,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .pastille { position: fixed; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: #fff; cursor: pointer; touch-action: none;
   box-shadow: 0 2px 6px rgba(26, 43, 74, 0.18), 0 8px 20px rgba(26, 43, 74, 0.22); transition: background 320ms var(--ease), box-shadow 320ms var(--ease); }
 .loge .pastille, .sans-pastille .pastille { display: none; }
+.ancre .panneau { border-radius: 14px; box-shadow: none; border: 1px solid var(--bord); transition: none; animation: none; }
+.ancre .panneau[hidden] { display: none; }
+.ancre .tete { cursor: default; }
+.ancre .tete .fermer, .ancre .tete.du-patient .retour-liste { display: none; }
 .pastille:hover, .pastille.ouvert { background: var(--accent-fort); }
 .pastille svg { width: 24px; height: 24px; pointer-events: none; }
 .compte { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; min-width: 21px; height: 21px; padding: 0 5px; border: 2px solid #fff; border-radius: 999px; background: #c2574b; color: #fff; font-size: 12px; font-weight: 700; pointer-events: none; }
@@ -357,9 +361,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   try { const p = JSON.parse(localStorage.getItem(CLE_POS) || 'null'); if (p && Number.isFinite(p.gauche) && Number.isFinite(p.haut)) pos = { gauche: p.gauche, haut: p.haut }; } catch { /* default position */ }
   let panneau = null;
   let loge = false;
+  // Anchored: a host gave the panel a place of its own on the page (the right column of a customer record in Cockpit
+  // Plein Écran) and the customer whose conversation is shown there. { nom, id, gid, rect: { x, y, l, h } | null }.
+  let ancre = null;
   let posLoge = null;
   const placer = () => {
     if (!panneau) return;
+    if (ancre) {
+      const r = ancre.rect;
+      panneau.hidden = !r;
+      if (r) Object.assign(panneau.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.l}px`, height: `${r.h}px` });
+      return;
+    }
+    panneau.hidden = false;
+    panneau.style.width = ''; panneau.style.height = '';
     const l = panneau.offsetWidth, h = panneau.offsetHeight;
     // Inside Cockpit Plein Écran, whose top bar holds the button: below that bar, on the right (see loger()).
     const p = loge ? posLoge : pos;
@@ -851,15 +866,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 
   function vueFilDom(conv, enBas) {
     const tete = el('div', 'tete');
-    const retour = el('button', 'rond', '←', { type: 'button', title: 'Retour à la liste', 'aria-label': 'Retour à la liste' });
+    const retour = el('button', 'rond retour-liste', '←', { type: 'button', title: 'Retour à la liste', 'aria-label': 'Retour à la liste' });
     retour.addEventListener('click', () => { etat.conv = null; etat.envoiErreur = ''; dessiner(); });
     const titre = el('h2');
     const lien = el('button', 'nomlien', `${conv.civilite ? `${conv.civilite} ` : ''}${conv.nom}`, { type: 'button', title: `${conv.nom} : ouvrir son opportunité dans Salesforce` });
     lien.addEventListener('click', () => void ouvrirFiche(conv));
     titre.append(lien);
     titre.append(el('small', '', conv.hors ? 'Hors de ton Kanban' : conv.dernier && conv.dernier.entrant ? 'Attend ta réponse' : conv.dernier ? 'En attente du patient' : 'Aucun message'));
-    const fermerB = el('button', 'rond', '✕', { type: 'button', title: 'Fermer (Échap)', 'aria-label': 'Fermer' });
+    const fermerB = el('button', 'rond fermer', '✕', { type: 'button', title: 'Fermer (Échap)', 'aria-label': 'Fermer' });
     fermerB.addEventListener('click', () => basculer(false));
+    if (ancre && ancre.gid === conv.gid) tete.classList.add('du-patient');
     tete.append(retour, titre, fermerB);
 
     const corps = el('div', 'corps fil');
@@ -928,6 +944,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   }
 
   function basculer(ouvrir = !etat.ouvert) {
+    // Anchored: the panel never closes, it comes back to the customer of the record.
+    if (ancre && !ouvrir) { if (ancre.gid && etat.conv !== ancre.gid) void ouvrirFil(ancre.gid, 0); return; }
     etat.ouvert = ouvrir;
     bouton.classList.toggle('ouvert', ouvrir);
     bouton.setAttribute('aria-expanded', String(ouvrir));
@@ -941,7 +959,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   let glisse = null;
   racine.addEventListener('pointerdown', (e) => {
     const tete = e.target instanceof Element ? e.target.closest('.tete') : null;
-    if (!tete || e.button !== 0 || e.target.closest('button') || !panneau) return;
+    if (!tete || e.button !== 0 || e.target.closest('button') || !panneau || ancre) return;
     glisse = { x: e.clientX, y: e.clientY, gauche: panneau.offsetLeft, haut: panneau.offsetTop, bouge: false, tete };
     try { tete.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ }
   });
@@ -973,6 +991,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   ombre.addEventListener('keydown', (e) => {
     e.stopPropagation();
     if (e.key !== 'Escape' || !etat.ouvert) return;
+    if (ancre) { if (etat.retour.ouvert) { etat.retour.ouvert = false; dessiner(); } else if (ancre.gid && etat.conv !== ancre.gid) void ouvrirFil(ancre.gid, 0); return; }
     if (etat.conv) { etat.conv = null; etat.envoiErreur = ''; dessiner(); } else if (etat.retour.ouvert) { etat.retour.ouvert = false; dessiner(); } else basculer(false);
   });
 
@@ -1004,14 +1023,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   document.addEventListener(DEMANDE, surDemande);
   // Asked by a host from a customer record: the panel opens on the conversation of that customer, found in the list
   // by the id of the record or by the name, else searched among the customers outside the Kanban.
-  const surOuvrir = async (e) => {
+  const surOuvrir = (e) => {
     let d;
     try { d = objet(JSON.parse(String(e.detail).slice(0, 600))); } catch { return; }
-    const nom = t(d.nom, 120).replace(/\s+/g, ' ').trim();
-    const id = t(d.id, 18);
+    void ouvrirPatient(t(d.nom, 120).replace(/\s+/g, ' ').trim(), t(d.id, 18));
+  };
+  // Opens the panel on one customer; answers the customer found (null when the list or the search is shown instead).
+  const ouvrirPatient = async (nom, id) => {
     poser();
     etat.retour.ouvert = false;
-    if (!nom) { etat.conv = null; basculer(true); return; }
+    if (!nom) { etat.conv = null; basculer(true); return null; }
     const dansListe = () => {
       const l = etat.liste || [];
       const n = plat(nom);
@@ -1028,15 +1049,49 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
         const r = etat.ailleurs.resultats || [];
         if (r.length === 1 && etat.recherche === nom && !etat.conv) c = r[0];
       }
-      if (!c || etat.recherche !== nom || etat.conv) return;
+      if (!c || etat.recherche !== nom || etat.conv) return null;
     }
     etat.recherche = '';
     if (!etat.ouvert) basculer(true);
     void ouvrirFil(c.gid, 0);
+    return c;
   };
+  // Anchored by a host: the panel takes the place given (a rectangle of the window) and shows the conversation of the
+  // customer named; the same request again only moves it. No rectangle: the panel waits, hidden, where it was.
+  const nombre = (v, max) => (Number.isFinite(v) && v >= 0 && v <= max ? Math.round(v) : null);
+  const surAncrer = (e) => {
+    let d;
+    try { d = objet(JSON.parse(String(e.detail).slice(0, 800))); } catch { return; }
+    const nom = t(d.nom, 120).replace(/\s+/g, ' ').trim();
+    const id = t(d.id, 18);
+    if (!nom) return;
+    const x = nombre(d.x, 10000), y = nombre(d.y, 10000), l = nombre(d.l, 4000), h = nombre(d.h, 4000);
+    const rect = x === null || y === null || l === null || h === null || l < 240 || h < 220 ? null : { x, y, l, h };
+    const meme = ancre && ancre.nom === nom && ancre.id === id;
+    if (meme) { ancre.rect = rect; placer(); return; }
+    ancre = { nom, id, gid: '', rect };
+    racine.classList.add('ancre');
+    const pour = ancre;
+    void ouvrirPatient(nom, id).then((c) => { if (ancre === pour && c) { pour.gid = c.gid; dessiner(); } });
+    placer();
+  };
+  function desancrer() {
+    if (!ancre) return;
+    ancre = null;
+    racine.classList.remove('ancre');
+    etat.conv = null; etat.recherche = '';
+    basculer(false);
+  }
+  document.addEventListener('widget-messages:ancrer', surAncrer);
+  document.addEventListener('widget-messages:desancrer', desancrer);
   document.addEventListener('widget-messages:ouvrir', surOuvrir);
   // The extension icon (or its shortcut) opens and closes the panel.
-  const surBascule = () => { poser(); basculer(); };
+  const surBascule = () => {
+    poser();
+    if (!ancre) { basculer(); return; }
+    etat.retour.ouvert = false;
+    if (ancre.gid && etat.conv !== ancre.gid) void ouvrirFil(ancre.gid, 0); else { etat.conv = null; etat.recherche = ''; dessiner(); }
+  };
   document.addEventListener(BASCULE, surBascule);
   // Unread count for the icon, from the list the page keeps; the open list is refreshed every two minutes.
   // Salesforce rebuilds its page while it starts: the mark is put back at once if it gets removed.
@@ -1057,6 +1112,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     document.removeEventListener(BASCULE, surBascule);
     document.removeEventListener(DEMANDE, surDemande);
     document.removeEventListener('widget-messages:ouvrir', surOuvrir);
+    document.removeEventListener('widget-messages:ancrer', surAncrer);
+    document.removeEventListener('widget-messages:desancrer', desancrer);
     window.removeEventListener('resize', placer);
     window.removeEventListener('resize', placerPastille);
     hote.remove();
