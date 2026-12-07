@@ -371,3 +371,6 @@ input[type="date"], input[type="time"] { cursor: pointer; }
 .footer:not(:empty) ~ .barre ~ .toast { bottom: 144px; }
 #app:has(.view.editeur) .toast { bottom: 14px; }
 #app:has(.view.editeur) .roue, #app:has(.view.editeur) .relire, #app:has(.view.editeur) .outlook-ico { visibility: hidden; }
+
+/* Bouton SMS : le nombre de messages non lus du panneau Messages. */
+.btn .sms-compte { min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 650; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; }

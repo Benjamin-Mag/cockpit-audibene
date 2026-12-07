@@ -15,9 +15,8 @@ export type ContentRequest =
   | { type: 'fillAnamnese'; picklists: { label: string; value: string }[]; texts: { label: string; value: string }[]; multis?: { label: string; values: string[] }[] }
   | { type: 'writeComment'; text: string; save: boolean }
   | { type: 'writeChatPartenaire'; text: string }
-  | { type: 'openSms' }
-  | { type: 'fillSmsSearch'; text: string }
-  | { type: 'diagSms' }
+  | { type: 'openSms'; nom?: string; id?: string }
+  | { type: 'smsEtat' }
   | { type: 'openComposer' }
   | { type: 'insertMail'; subject: string; html: string; recipient?: MailRecipient }
   | { type: 'pastePatient'; data: PatientData; note: string }

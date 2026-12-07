@@ -9,7 +9,7 @@
   if (window.top !== window) return;
   // A newer copy takes the place of the one already in the page (extension reloaded without reloading Salesforce).
   // Shown in the panel, to tell which copy runs in the page; kept equal to the manifest (checked by the trial).
-  const VERSION = '0.10.0';
+  const VERSION = '0.11.0';
   const INSTANCE = Symbol.for('widgetMessages.instance');
   const EN_PAGE = Symbol.for('widgetMessages.version');
   const BASCULE = 'widget-messages:bascule';
@@ -267,7 +267,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .panneau:focus { outline: none; }
 .pastille { position: fixed; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); color: #fff; cursor: pointer; touch-action: none;
   box-shadow: 0 2px 6px rgba(26, 43, 74, 0.18), 0 8px 20px rgba(26, 43, 74, 0.22); transition: background 320ms var(--ease), box-shadow 320ms var(--ease); }
-.loge .pastille { display: none; }
+.loge .pastille, .sans-pastille .pastille { display: none; }
 .pastille:hover, .pastille.ouvert { background: var(--accent-fort); }
 .pastille svg { width: 24px; height: 24px; pointer-events: none; }
 .compte { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; min-width: 21px; height: 21px; padding: 0 5px; border: 2px solid #fff; border-radius: 999px; background: #c2574b; color: #fff; font-size: 12px; font-weight: 700; pointer-events: none; }
@@ -466,10 +466,31 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   // Customers the service itself says have something unread, until it says otherwise.
   const signales = new Set();
   const CHARGE = Date.now();
-  const lu = (gid) => { neufs.delete(gid); vusIci.delete(gid); anciens.delete(gid); signales.delete(gid); luJusqua.set(gid, Date.now()); };
+  // What was read is remembered across reloads of the page, as a time per customer (under a one-way print of the
+  // customer id, nothing readable): a customer the service still gives as unread, with nothing received since that
+  // time, is not counted again, and the service is told once more.
+  const CLE_LUS = 'widgetMessages.lus';
+  const GARDE_MS = 45 * 24 * 3600 * 1000;
+  const empreinte = (gid) => { let a = 2166136261, b = 5381; for (let i = 0; i < gid.length; i += 1) { const c = gid.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = (Math.imul(b, 33) + c) | 0; } return (a >>> 0).toString(36) + (b >>> 0).toString(36); };
+  const gardes = new Map();
+  try {
+    const o = JSON.parse(localStorage.getItem(CLE_LUS) || '{}');
+    for (const [k, v] of Object.entries(objet(o)).slice(0, 600)) if (/^[0-9a-z]{2,16}$/.test(k) && Number.isFinite(v) && v > CHARGE - GARDE_MS && v <= CHARGE + 60000) gardes.set(k, v);
+  } catch { /* nothing kept, or storage closed */ }
+  const luAvant = (gid) => gardes.get(empreinte(gid)) || 0;
+  const incertains = new Set();
+  const noterLu = (gid) => {
+    const quand = Date.now();
+    luJusqua.set(gid, quand);
+    incertains.delete(gid);
+    gardes.delete(empreinte(gid)); gardes.set(empreinte(gid), quand);
+    try { localStorage.setItem(CLE_LUS, JSON.stringify(Object.fromEntries([...gardes].slice(-400)))); } catch { /* storage full or closed */ }
+  };
+  const lu = (gid) => { neufs.delete(gid); vusIci.delete(gid); anciens.delete(gid); signales.delete(gid); noterLu(gid); };
 
   // New messages of one customer: the one number behind the round mark, the filter and the lines.
-  const nouveaux = (gid) => neufs.get(gid) || (marques.has(gid) && !vusIci.has(gid) ? 1 : 0);
+  // A customer read before this page was loaded waits for its count (see compter) instead of showing up again.
+  const nouveaux = (gid) => neufs.get(gid) || (marques.has(gid) && !vusIci.has(gid) && (!luAvant(gid) || luJusqua.has(gid) || incertains.has(gid)) ? 1 : 0);
   // What Salesforce itself shows as unread: the message icon on the Kanban card of the customer (it follows the
   // messaging service). Looked at again every few seconds at most.
   let vuCartes = { quand: 0, gids: new Set() };
@@ -501,12 +522,24 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   }
   // Read here is read everywhere: the service is told as the Message Center tells it, and it then tells every page
   // (the message icon of the Kanban card goes out, checked on the real page).
-  function marquerLu(gid) {
+  // The service is told until it answers that it knows: a socket not open yet, or closing, no longer loses the read.
+  const aDire = new Map();
+  function direLus() {
     const s = canal();
-    if (!s || !GID.test(gid)) return;
-    try { s.send(JSON.stringify({ event: 'mark_read', payload: { customerGid: gid } })); } catch { /* socket closing */ }
+    if (!s) return;
+    for (const [gid, d] of aDire) {
+      if (Date.now() - d.quand < 5000) continue;
+      if (d.fois >= 8) { aDire.delete(gid); continue; }
+      d.fois += 1; d.quand = Date.now();
+      try { s.send(JSON.stringify({ event: 'mark_read', payload: { customerGid: gid } })); } catch { /* socket closing: said again later */ }
+    }
   }
-  const vuIci = (gid) => { neufs.delete(gid); anciens.delete(gid); luJusqua.set(gid, Date.now()); vusIci.add(gid); pastille(); };
+  function marquerLu(gid) {
+    if (!GID.test(gid)) return;
+    aDire.set(gid, { fois: 0, quand: 0 });
+    direLus();
+  }
+  const vuIci = (gid) => { neufs.delete(gid); anciens.delete(gid); noterLu(gid); vusIci.add(gid); pastille(); };
 
   function recompter(gid) {
     if (!GID.test(gid) || aCompter.has(gid) || aCompter.size > 80) return;
@@ -519,18 +552,23 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     if (!socket || etat.lecture || etat.filLecture) { setTimeout(() => void compter(gid), 1500); return; }
     aCompter.delete(gid);
     const p = await avecCanal(socket, (historique) => historique(gid, 20, 0, 6000)).catch(() => null);
-    if (!p) return;
+    if (!p) { if (luAvant(gid) && !luJusqua.has(gid)) { incertains.add(gid); pastille(); } return; }
     const recents = (Array.isArray(p.messages) ? p.messages : []).slice(0, 40).map(message).filter(Boolean).sort((a, b) => b.t - a.t);
     // Only what arrived since this page was opened (or since the customer was last read) can be counted for sure:
     // the service does not say which older messages were read. A customer already unread before that counts for
     // one, plus what arrived since.
-    const depuis = luJusqua.get(gid) || CHARGE;
+    const avantPage = !luJusqua.has(gid) ? luAvant(gid) : 0;
+    const depuis = luJusqua.get(gid) || avantPage || CHARGE;
     let k = 0;
     for (const m of recents) { if (!m.entrant || m.t <= depuis) break; k++; }
-    if (anciens.has(gid)) k += 1; else if (!k && (marques.has(gid) || signales.has(gid))) { anciens.add(gid); k = 1; }
+    // Read before this page was loaded and nothing received since: the service was not told then, it is told now.
+    const dejaLu = !!avantPage && !k;
+    if (dejaLu) { vusIci.add(gid); marquerLu(gid); }
+    else if (anciens.has(gid)) k += 1; else if (!k && (marques.has(gid) || signales.has(gid))) { anciens.add(gid); k = 1; }
+    if (avantPage && k) luJusqua.set(gid, avantPage);
     const enVue = etat.ouvert && etat.conv === gid;
     const avant = neufs.get(gid) || 0;
-    if (enVue) { neufs.delete(gid); anciens.delete(gid); luJusqua.set(gid, Date.now()); marquerLu(gid); } else if (k) { neufs.set(gid, k); vusIci.delete(gid); } else neufs.delete(gid);
+    if (enVue) { neufs.delete(gid); anciens.delete(gid); noterLu(gid); marquerLu(gid); } else if (k) { neufs.set(gid, k); vusIci.delete(gid); } else neufs.delete(gid);
     const conv = etat.liste ? etat.liste.find((c) => c.gid === gid) : null;
     if (conv && recents[0]) {
       conv.dernier = recents[0]; conv.repondu = true;
@@ -554,9 +592,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   function surArrivee(e) {
     if (typeof e.data !== 'string' || e.data.length > 500000) return;
     const message = e.data.startsWith('{"event":"new_message"');
-    if (!message && !e.data.startsWith('{"event":"unread_update"')) return;
+    const su = e.data.startsWith('{"event":"mark_read_success"');
+    if (!message && !su && !e.data.startsWith('{"event":"unread_update"')) return;
     let p;
     try { p = objet(objet(JSON.parse(e.data)).payload); } catch { return; }
+    if (su) { aDire.delete(t(p.customerGid, 80)); return; }
     if (message) {
       const m = objet(p.message);
       if (m.direction === 'INBOUND') { signales.add(t(m.customerGid, 80)); recompter(t(m.customerGid, 80)); }
@@ -954,23 +994,58 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
       if (!hote.isConnected || !(cadre.compareDocumentPosition(hote) & Node.DOCUMENT_POSITION_FOLLOWING)) document.documentElement.append(hote);
     } else if (!hote.isConnected && document.body) document.body.append(hote);
     loger(!!cadre);
+    // A host with its own button for the panel (Cockpit and its SMS button) says so on the page: no round mark then.
+    racine.classList.toggle('sans-pastille', document.documentElement.hasAttribute('data-widget-messages-hote'));
   };
   poser();
   // Asked by a host (the full-screen top bar): the unread count is said again, and whether the panel is open.
   const DEMANDE = 'widget-messages:demande';
   const surDemande = () => { dit = -1; pastille(); };
   document.addEventListener(DEMANDE, surDemande);
+  // Asked by a host from a customer record: the panel opens on the conversation of that customer, found in the list
+  // by the id of the record or by the name, else searched among the customers outside the Kanban.
+  const surOuvrir = async (e) => {
+    let d;
+    try { d = objet(JSON.parse(String(e.detail).slice(0, 600))); } catch { return; }
+    const nom = t(d.nom, 120).replace(/\s+/g, ' ').trim();
+    const id = t(d.id, 18);
+    poser();
+    etat.retour.ouvert = false;
+    if (!nom) { etat.conv = null; basculer(true); return; }
+    const dansListe = () => {
+      const l = etat.liste || [];
+      const n = plat(nom);
+      return (id.length >= 15 && l.find((c) => c.oppId && c.oppId.slice(0, 15) === id.slice(0, 15))) || l.find((c) => plat(c.nom) === n) || l.find((c) => n.split(' ').every((m) => plat(c.nom).split(' ').includes(m))) || null;
+    };
+    let c = dansListe();
+    if (!c) {
+      etat.conv = null; etat.filtre = 'tous'; etat.recherche = nom;
+      basculer(true);
+      for (let i = 0; i < 40 && etat.lecture; i += 1) await new Promise((r) => setTimeout(r, 250));
+      c = dansListe();
+      if (!c && etat.recherche === nom && !etat.conv) {
+        await chercherAilleurs();
+        const r = etat.ailleurs.resultats || [];
+        if (r.length === 1 && etat.recherche === nom && !etat.conv) c = r[0];
+      }
+      if (!c || etat.recherche !== nom || etat.conv) return;
+    }
+    etat.recherche = '';
+    if (!etat.ouvert) basculer(true);
+    void ouvrirFil(c.gid, 0);
+  };
+  document.addEventListener('widget-messages:ouvrir', surOuvrir);
   // The extension icon (or its shortcut) opens and closes the panel.
   const surBascule = () => { poser(); basculer(); };
   document.addEventListener(BASCULE, surBascule);
   // Unread count for the icon, from the list the page keeps; the open list is refreshed every two minutes.
   // Salesforce rebuilds its page while it starts: the mark is put back at once if it gets removed.
   const veille = new MutationObserver(() => poser());
-  const veiller = () => { try { veille.observe(document.documentElement, { childList: true }); if (document.body) veille.observe(document.body, { childList: true }); } catch { /* page going away */ } };
+  const veiller = () => { try { veille.observe(document.documentElement, { childList: true, attributes: true, attributeFilter: ['data-widget-messages-hote'] }); if (document.body) veille.observe(document.body, { childList: true }); } catch { /* page going away */ } };
   veiller();
   brancher();
   if (window[CLE]) window[CLE].auChangement = brancher;
-  const ecoute = setInterval(brancher, 3000);
+  const ecoute = setInterval(() => { brancher(); direLus(); }, 3000);
   const tic = setInterval(() => { poser(); pastille(); if (etat.ouvert && !etat.conv && !etat.retour.ouvert && !etat.lecture && etat.liste && Date.now() - etat.luA > 120000) void relire(); }, 20000);
   setTimeout(() => { if (!retire) pastille(); }, 4000);
   window[INSTANCE] = () => {
@@ -981,6 +1056,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     try { const s = window[CLE]; if (s.auChangement === brancher) s.auChangement = null; for (const x of [s.messages, s.notifs]) if (x) x.removeEventListener('message', surArrivee); } catch { /* sockets gone */ }
     document.removeEventListener(BASCULE, surBascule);
     document.removeEventListener(DEMANDE, surDemande);
+    document.removeEventListener('widget-messages:ouvrir', surOuvrir);
     window.removeEventListener('resize', placer);
     window.removeEventListener('resize', placerPastille);
     hote.remove();

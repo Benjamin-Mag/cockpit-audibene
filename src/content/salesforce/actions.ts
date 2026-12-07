@@ -123,70 +123,33 @@ export async function writeChatPartenaire(text: string): Promise<ActionResult> {
   return { ok: true, msg: 'Chat Partenaire : message envoyé' };
 }
 
-// ---------------------------------------------------------------- SMS (utilitaire Hearo)
-// Hearo change le libellé de son utilitaire selon ses alertes : « Hearo », « Nouveau message », « Approbation en
-// attente », « Client marqué » (vu chez des collègues le 29/10/2026)…
-const SMS_LABEL = /hearo|nouveaux? messages?|approbations? en attente|clients? marqu/i;
-/** Hors de la barre du bas : pas « Client marqué », qui est aussi un filtre du Kanban (« Clients marqués ce mois-ci »). */
-const SMS_LABEL_AILLEURS = /hearo|nouveau message|approbation en attente/i;
-const BARRE_DU_BAS = '[class*="utility"], [class*="Utility"], footer, .slds-utility-bar, [data-aura-class*="utility"]';
-/** Libellé complet d'un bouton : texte visible + titre + libellé d'accessibilité. */
-const labelOf = (el: Element) => `${textOf(el)} ${el.getAttribute('title') || ''} ${el.getAttribute('aria-label') || ''}`;
-/** Boutons de la barre d'utilitaires (Salesforce peut les rendre en <button> ou en lien). */
-const smsButtons = () => deepAll<HTMLElement>('button, a, [role="button"]').filter((b) => SMS_LABEL.test(labelOf(b)) && b.closest(BARRE_DU_BAS) !== null);
-
-/** Ouvre l'utilitaire Hearo de la barre du bas s'il ne l'est pas déjà ; renvoie les adresses des cadres du panneau. */
-export async function openSmsPanel(): Promise<ActionResult> {
-  // L'en-tête du panneau porte le même libellé que le bouton (« Hearo », « Client marqué »…).
-  const panelOpen = () => visibleEl(deepAll<HTMLElement>('.slds-utility-panel, [class*="utilityPanel"]').filter((p) => SMS_LABEL.test(textOf(p).slice(0, 200))));
-  if (!panelOpen()) {
-    const btn = visibleEl(smsButtons()) ?? visibleEl(deepAll<HTMLElement>('button, a, [role="button"]').filter((b) => SMS_LABEL_AILLEURS.test(labelOf(b))));
-    if (!btn) {
-      // Les boutons de la barre du bas, pour savoir quel libellé Hearo a pris cette fois.
-      const vus = [...new Set(deepAll<HTMLElement>('.slds-utility-bar button, .slds-utility-bar a, [class*="utilitybar"] button, [class*="utilityBar"] button').map((b) => textOf(b).replace(/\s+/g, ' ').trim().slice(0, 30)).filter(Boolean))];
-      return { ok: false, msg: `bouton Hearo / Nouveau message introuvable dans la barre du bas${vus.length ? ` (boutons vus : ${vus.slice(0, 8).join(', ')})` : ''}` };
-    }
-    btn.click();
-    await waitFor(panelOpen, 4000, 200);
-  }
-  const panel = panelOpen();
-  const frames = panel ? deepAll<HTMLIFrameElement>('iframe', panel).map((f) => f.src).filter(Boolean) : [];
-  return { ok: true, msg: 'panneau SMS ouvert', steps: frames.map((src) => ({ ok: true, msg: src })) };
+// ---------------------------------------------------------------- SMS (panneau Messages, public/messages/)
+// Le panneau Messages vit dans le monde de la page : on lui parle par des événements du document, avec du texte seul.
+/** Nombre de messages non lus dit par le panneau Messages ; null s'il n'est pas dans la page (Salesforce pas rechargé). */
+function demanderMessages(): Promise<number | null> {
+  return new Promise((fin) => {
+    let fait = false;
+    const finir = (n: number | null) => { if (fait) return; fait = true; document.removeEventListener('widget-messages:nonlus', recu); fin(n); };
+    const recu = (e: Event) => { const n = Number((e as CustomEvent).detail); if (Number.isInteger(n) && n >= 0 && n <= 999) finir(n); };
+    document.addEventListener('widget-messages:nonlus', recu);
+    document.dispatchEvent(new CustomEvent('widget-messages:demande'));
+    setTimeout(() => finir(null), 700);
+  });
 }
 
-/** Relevé de ce que voit la page : cadres et leurs domaines, champs de recherche, utilitaires — pour cibler Hearo. */
-export function diagSms(): ActionResult {
-  const lines: string[] = [`page: ${location.hostname}${location.pathname.slice(0, 40)}`];
-  const frames = deepAll<HTMLIFrameElement>('iframe');
-  lines.push(`iframes: ${frames.length}`);
-  for (const f of frames.slice(0, 12)) {
-    let host = '(sans src)';
-    try { host = f.src ? new URL(f.src).hostname + new URL(f.src).pathname.slice(0, 30) : f.srcdoc ? '(srcdoc)' : '(sans src)'; } catch { host = f.src.slice(0, 60); }
-    lines.push(`  - ${isRendered(f) ? 'visible' : 'caché'} ${f.title ? `"${f.title}" ` : ''}${host}`);
-  }
-  // Une application Canvas est chargée par un formulaire POST vers son adresse : c'est là qu'on lit son domaine.
-  const forms = deepAll<HTMLFormElement>('form').filter((f) => /^https?:/.test(f.getAttribute('action') || ''));
-  lines.push(`formulaires vers l'extérieur: ${forms.map((f) => { try { return new URL(f.action).hostname + (f.target ? ` (cible ${f.target})` : ''); } catch { return f.action.slice(0, 50); } }).join(', ') || 'aucun'}`);
-  const canvasFrames = deepAll<HTMLIFrameElement>('iframe').filter((f) => /canvas/i.test(f.title || '') || /canvas/i.test(f.name || ''));
-  lines.push(`iframes canvas: ${canvasFrames.map((f) => `name="${f.name}" id="${f.id}"`).join(', ') || 'aucun'}`);
-  const inputs = deepAll<HTMLInputElement>('input').filter((i) => /recherch|search/i.test(i.placeholder || i.getAttribute('aria-label') || ''));
-  lines.push(`champs recherche (page principale): ${inputs.map((i) => `"${i.placeholder || i.getAttribute('aria-label')}"${isRendered(i) ? '' : ' (caché)'}`).join(', ') || 'aucun'}`);
-  const utils = deepAll<HTMLElement>('button, a, [role="button"]').filter((b) => SMS_LABEL.test(labelOf(b)));
-  lines.push(`bouton utilitaire: ${utils.map((b) => `"${textOf(b).slice(0, 30)}"`).join(', ') || 'introuvable'}`);
-  const panels = deepAll<HTMLElement>('[class*="utility"], [class*="Utility"]').filter((p) => isRendered(p) && p.getBoundingClientRect().height > 150);
-  lines.push(`panneaux utilitaires visibles: ${panels.slice(0, 5).map((p) => `[${p.className.toString().slice(0, 40)}] ${textOf(p).slice(0, 60).replace(/\s+/g, ' ')}`).join(' | ') || 'aucun'}`);
-  return { ok: true, msg: lines.join('\n') };
+const MESSAGES_ABSENTS = 'Messages pas encore prêts : recharge Salesforce (F5)';
+
+/** Non lus du panneau Messages, pour le bouton SMS. */
+export async function smsEtat(): Promise<ActionResult> {
+  const n = await demanderMessages();
+  return n === null ? { ok: false, msg: MESSAGES_ABSENTS } : { ok: true, msg: String(n) };
 }
 
-/** Tape le texte dans la « Recherche de client » (dans le document courant, quel que soit le cadre). */
-export function fillSmsSearch(text: string): ActionResult | null {
-  const input = visibleEl(deepAll<HTMLInputElement>('input').filter((i) => /recherche de client/i.test(i.placeholder || i.getAttribute('aria-label') || '')));
-  if (!input) return null;
-  input.focus();
-  setNativeValue(input, text);
-  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
-  input.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
-  return { ok: true, msg: `SMS : recherche « ${text} »` };
+/** Ouvre le panneau Messages, sur la conversation du patient de la fiche quand il y en a une. */
+export async function openSmsPanel(nom = '', id = ''): Promise<ActionResult> {
+  if ((await demanderMessages()) === null) return { ok: false, msg: MESSAGES_ABSENTS };
+  document.dispatchEvent(new CustomEvent('widget-messages:ouvrir', { detail: JSON.stringify({ nom: nom.slice(0, 120), id: id.slice(0, 18) }) }));
+  return { ok: true, msg: nom ? `Messages : ${nom}` : 'Messages ouverts' };
 }
 
 // ---------------------------------------------------------------- Anamnèse
