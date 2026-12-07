@@ -155,3 +155,14 @@ Pages `index.html` (Installer, 4 étapes) et `utiliser.html` (Comment s'en servi
 - Avant de commencer : `git fetch && git rebase origin/main` ; petits commits ; `npx tsc --noEmit` vert.
 - Fin de tâche : `git push -u origin feature/<chantier>`, `gh pr create` (titre + ce qui change + comment tester), puis message au chef d'orchestre avec : résumé, fichiers touchés, comment tester sur Salesforce, points d'attention, questions.
 - Ne pas modifier `CLAUDE.md`, `README.md`, les workflows ni la version : proposer les changements dans le rapport.
+
+## Messages (widget du Message Center) — branche `feat/messages`, 07/12/2026, PAS ENCORE PUBLIÉ
+
+Demande de Benjamin (07/12) : intégrer Widget Messages dans Cockpit Benjamin et Cockpit Audibene (pas la classique, pas le Chrome Web Store). Rien n'est poussé ni publié sans son go : la branche est locale, les copies de `Extensions installees` sont des constructions d'essai (numéro de version inchangé ; à la publication : 1.1.25 / 2.1.16).
+
+- Le widget n'est pas réécrit : `public/messages/{capture,widget,pont}.js` sont des **copies exactes** de `Projects/Widget Messages/extension/` (référence : c'est là qu'on le fait évoluer, puis `node "../Widget Messages/outils/reporter.cjs"` recopie dans les Cockpit). Ne jamais les modifier ici.
+- `public/manifest.json` : trois scripts de contenu de plus, sur `https://betterhearing.lightning.force.com/*` seulement (`capture.js` dans le monde de la page au démarrage, `widget.js` dans le monde de la page, `pont.js` isolé), et deux hôtes (`script.google.com`, `script.googleusercontent.com`) pour le formulaire de retours.
+- `src/messages-retours.ts` (appelé par `background.ts`) : reçoit `{ type: 'retour' }` du pont et poste le texte dans la feuille Google des retours (même logique que `Widget Messages/extension/background.js`). Le badge de non-lus (`{ type: 'nonlus' }`) n'est pas repris : personne ne l'écoute ici.
+- Plusieurs extensions peuvent porter le widget (Widget Messages seul, Cockpit Benjamin, Cockpit Audibene, Plein Écran) : une seule copie tourne dans la page (la plus récente, `Symbol.for('widgetMessages.version')`), et un seul pont prend un retour (`stopImmediatePropagation`). Essai : `node "../Widget Messages/essai/essai-hotes.mjs" dist [autres dossiers]`.
+- `public/privacy.html` mis à jour (Messages, formulaire de retours).
+- À faire valider côté audibene avant publication aux collègues : la lecture et l'envoi de SMS passent par le socket interne du Message Center.

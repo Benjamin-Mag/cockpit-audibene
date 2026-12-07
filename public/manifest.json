@@ -9,7 +9,9 @@
     "*://*.force.com/*",
     "*://*.doctolib.fr/*",
     "*://*.acuitis.com/*",
-    "*://*.grandaudition.com/*"
+    "*://*.grandaudition.com/*",
+    "https://script.google.com/*",
+    "https://script.googleusercontent.com/*"
   ],
   "optional_host_permissions": ["https://*/*"],
   "background": { "service_worker": "background.js", "type": "module" },
@@ -25,7 +27,10 @@
       "js": ["content.js"],
       "run_at": "document_idle",
       "all_frames": true
-    }
+    },
+    { "matches": ["https://betterhearing.lightning.force.com/*"], "js": ["messages/capture.js"], "run_at": "document_start", "world": "MAIN" },
+    { "matches": ["https://betterhearing.lightning.force.com/*"], "js": ["messages/widget.js"], "run_at": "document_idle", "world": "MAIN" },
+    { "matches": ["https://betterhearing.lightning.force.com/*"], "js": ["messages/pont.js"], "run_at": "document_idle" }
   ],
   "commands": {
     "open-panel": {
