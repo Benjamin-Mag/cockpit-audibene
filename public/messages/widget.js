@@ -9,7 +9,7 @@
   if (window.top !== window) return;
   // A newer copy takes the place of the one already in the page (extension reloaded without reloading Salesforce).
   // Shown in the panel, to tell which copy runs in the page; kept equal to the manifest (checked by the trial).
-  const VERSION = '0.12.0';
+  const VERSION = '0.12.1';
   const INSTANCE = Symbol.for('widgetMessages.instance');
   const EN_PAGE = Symbol.for('widgetMessages.version');
   const BASCULE = 'widget-messages:bascule';
@@ -176,6 +176,17 @@
     } catch { fin(null); }
     setTimeout(() => fin(null), 20000);
   });
+  const REQUETE_OPP = 'query opp($id: ID) { uiapi { query { Opportunity(where: { Id: { eq: $id } }, first: 1) { edges { node { Id Account { Id Name { value } Salutation { value } GID__c { value } } } } } } } }';
+  /** The customer of one opportunity, straight from Salesforce (a customer outside the Kanban). Null when not found. */
+  async function compteDeLOpp(id) {
+    if (!OPP.test(id)) return null;
+    const rep = objet(await aura('c.aura://RecordUiController.executeGraphQL', { queryInput: { operationName: 'opp', query: REQUETE_OPP, variables: { id } } }));
+    const lignes = objet(objet(objet(objet(rep.data).uiapi).query).Opportunity).edges;
+    const n = objet(objet(objet(Array.isArray(lignes) ? lignes[0] : null).node).Account);
+    const gid = t(objet(n.GID__c).value, 80);
+    if (!GID.test(gid)) return null;
+    return { gid, nom: t(objet(n.Name).value, 120).replace(/\s+/g, ' ').trim() || 'Sans nom', civilite: t(objet(n.Salutation).value, 20), nonLu: false, oppId: id, dernier: null, repondu: false, hors: true };
+  }
   async function chercherComptes(texte) {
     const q = texte.replace(/[%_\\]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
     if (q.length < 3) return { ok: true, comptes: [] };
@@ -643,6 +654,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     document.dispatchEvent(new CustomEvent('widget-messages:nonlus', { detail: n }));
   }
 
+  // A conversation opened straight away (ouvrirPatient) leaves the list unread: it is read when the list is shown.
+  function listeVoulue() { if (etat.ouvert && !etat.liste && !etat.lecture && !etat.erreur && !etat.pasPret) void relire(); }
+
   async function relire() {
     if (etat.lecture) return;
     etat.lecture = true; etat.erreur = ''; etat.pasPret = false;
@@ -867,7 +881,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   function vueFilDom(conv, enBas) {
     const tete = el('div', 'tete');
     const retour = el('button', 'rond retour-liste', '←', { type: 'button', title: 'Retour à la liste', 'aria-label': 'Retour à la liste' });
-    retour.addEventListener('click', () => { etat.conv = null; etat.envoiErreur = ''; dessiner(); });
+    retour.addEventListener('click', () => { etat.conv = null; etat.envoiErreur = ''; dessiner(); listeVoulue(); });
     const titre = el('h2');
     const lien = el('button', 'nomlien', `${conv.civilite ? `${conv.civilite} ` : ''}${conv.nom}`, { type: 'button', title: `${conv.nom} : ouvrir son opportunité dans Salesforce` });
     lien.addEventListener('click', () => void ouvrirFiche(conv));
@@ -943,7 +957,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     placer();
   }
 
-  function basculer(ouvrir = !etat.ouvert) {
+  function basculer(ouvrir = !etat.ouvert, lire = true) {
     // Anchored: the panel never closes, it comes back to the customer of the record.
     if (ancre && !ouvrir) { if (ancre.gid && etat.conv !== ancre.gid) void ouvrirFil(ancre.gid, 0); return; }
     etat.ouvert = ouvrir;
@@ -951,7 +965,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     bouton.setAttribute('aria-expanded', String(ouvrir));
     dessiner();
     // Read on opening when nothing is known yet or the list is older than a minute.
-    if (ouvrir && !etat.lecture && (!etat.liste || Date.now() - etat.luA > 60000)) void relire();
+    if (lire && ouvrir && !etat.lecture && (!etat.liste || Date.now() - etat.luA > 60000)) void relire();
     if (ouvrir && panneau) panneau.focus();
   }
 
@@ -992,7 +1006,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     e.stopPropagation();
     if (e.key !== 'Escape' || !etat.ouvert) return;
     if (ancre) { if (etat.retour.ouvert) { etat.retour.ouvert = false; dessiner(); } else if (ancre.gid && etat.conv !== ancre.gid) void ouvrirFil(ancre.gid, 0); return; }
-    if (etat.conv) { etat.conv = null; etat.envoiErreur = ''; dessiner(); } else if (etat.retour.ouvert) { etat.retour.ouvert = false; dessiner(); } else basculer(false);
+    if (etat.conv) { etat.conv = null; etat.envoiErreur = ''; dessiner(); listeVoulue(); } else if (etat.retour.ouvert) { etat.retour.ouvert = false; dessiner(); } else basculer(false);
   });
 
   let retire = false;
@@ -1014,7 +1028,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     } else if (!hote.isConnected && document.body) document.body.append(hote);
     loger(!!cadre);
     // A host with its own button for the panel (Cockpit and its SMS button) says so on the page: no round mark then.
-    racine.classList.toggle('sans-pastille', document.documentElement.hasAttribute('data-widget-messages-hote'));
+    racine.classList.toggle('sans-pastille', document.documentElement.hasAttribute('data-widget-messages-hote') && !document.documentElement.hasAttribute('data-widget-messages-autonome'));
   };
   poser();
   // Asked by a host (the full-screen top bar): the unread count is said again, and whether the panel is open.
@@ -1039,6 +1053,43 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
       return (id.length >= 15 && l.find((c) => c.oppId && c.oppId.slice(0, 15) === id.slice(0, 15))) || l.find((c) => plat(c.nom) === n) || l.find((c) => n.split(' ').every((m) => plat(c.nom).split(' ').includes(m))) || null;
     };
     let c = dansListe();
+    // Not in a list already read: looked for directly (Kanban card of the opportunity, line of the Message Center of
+    // the same name, else the opportunity's account asked from Salesforce), without reading every conversation first.
+    if (!c) {
+      etat.recherche = '';
+      const n = plat(nom);
+      let gid = '';
+      let oppId = '';
+      if (id.length >= 15) for (const k of tous('c-rs-customer-kanban-card')) {
+        const d = objet(k.cardData);
+        if (t(d.Id, 18).slice(0, 15) === id.slice(0, 15)) { gid = t(d.accountGID, 80); oppId = t(d.Id, 18); break; }
+      }
+      let memeNom = 0;
+      let trouve = null;
+      for (const e of clients()) {
+        const k = objet(e.customer);
+        const g = t(k.gid, 80);
+        if (!GID.test(g)) continue;
+        const sonNom = t(k.name, 120).replace(/\s+/g, ' ').trim();
+        if (gid ? g === gid : plat(sonNom) === n) { memeNom += 1; trouve = { gid: g, nom: sonNom || 'Sans nom', civilite: t(k.salutation, 20), nonLu: false, oppId: OPP.test(oppId) ? oppId : '', dernier: null, repondu: false }; }
+      }
+      if (memeNom !== 1) trouve = GID.test(gid) ? { gid, nom, civilite: '', nonLu: false, oppId: OPP.test(oppId) ? oppId : '', dernier: null, repondu: false } : null;
+      if (!trouve && !gid) {
+        // Shown at once, empty, while Salesforce answers.
+        etat.conv = null; etat.filLecture = true;
+        if (!etat.ouvert) basculer(true, false); else dessiner();
+        trouve = await compteDeLOpp(id).catch(() => null);
+        etat.filLecture = false;
+        if (etat.conv || etat.recherche) return null;
+      }
+      if (trouve) {
+        c = etat.autres.get(trouve.gid) || trouve;
+        etat.autres.set(c.gid, c);
+        if (!etat.ouvert) basculer(true, false);
+        void ouvrirFil(c.gid, 0);
+        return c;
+      }
+    }
     if (!c) {
       etat.conv = null; etat.filtre = 'tous'; etat.recherche = nom;
       basculer(true);
@@ -1067,6 +1118,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     if (!nom) return;
     const x = nombre(d.x, 10000), y = nombre(d.y, 10000), l = nombre(d.l, 4000), h = nombre(d.h, 4000);
     const rect = x === null || y === null || l === null || h === null || l < 240 || h < 220 ? null : { x, y, l, h };
+    document.dispatchEvent(new CustomEvent('widget-messages:ancre', { detail: VERSION }));
     const meme = ancre && ancre.nom === nom && ancre.id === id;
     if (meme) { ancre.rect = rect; placer(); return; }
     ancre = { nom, id, gid: '', rect };
@@ -1090,13 +1142,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     poser();
     if (!ancre) { basculer(); return; }
     etat.retour.ouvert = false;
-    if (ancre.gid && etat.conv !== ancre.gid) void ouvrirFil(ancre.gid, 0); else { etat.conv = null; etat.recherche = ''; dessiner(); }
+    if (ancre.gid && etat.conv !== ancre.gid) void ouvrirFil(ancre.gid, 0); else { etat.conv = null; etat.recherche = ''; dessiner(); listeVoulue(); }
   };
   document.addEventListener(BASCULE, surBascule);
   // Unread count for the icon, from the list the page keeps; the open list is refreshed every two minutes.
   // Salesforce rebuilds its page while it starts: the mark is put back at once if it gets removed.
   const veille = new MutationObserver(() => poser());
-  const veiller = () => { try { veille.observe(document.documentElement, { childList: true, attributes: true, attributeFilter: ['data-widget-messages-hote'] }); if (document.body) veille.observe(document.body, { childList: true }); } catch { /* page going away */ } };
+  const veiller = () => { try { veille.observe(document.documentElement, { childList: true, attributes: true, attributeFilter: ['data-widget-messages-hote', 'data-widget-messages-autonome'] }); if (document.body) veille.observe(document.body, { childList: true }); } catch { /* page going away */ } };
   veiller();
   brancher();
   if (window[CLE]) window[CLE].auChangement = brancher;
