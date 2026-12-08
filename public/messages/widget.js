@@ -9,7 +9,7 @@
   if (window.top !== window) return;
   // A newer copy takes the place of the one already in the page (extension reloaded without reloading Salesforce).
   // Shown in the panel, to tell which copy runs in the page; kept equal to the manifest (checked by the trial).
-  const VERSION = '0.12.1';
+  const VERSION = '0.12.2';
   const INSTANCE = Symbol.for('widgetMessages.instance');
   const EN_PAGE = Symbol.for('widgetMessages.version');
   const BASCULE = 'widget-messages:bascule';
@@ -264,6 +264,9 @@
   const jourDuFil = (x) => { const e = ecartJours(x); return e === 0 ? 'Aujourd’hui' : e === 1 ? 'Hier' : `${JOURS[new Date(x).getDay()]} ${date(x)}`; };
   const STATUTS = { DELIVERED: 'Remis', SENT: 'Envoyé', READ: 'Lu', FAILED: 'Non remis', UNDELIVERED: 'Non remis', QUEUED: 'En cours d’envoi' };
   const plat = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  // A name as it is compared: no accent, no case, and hyphens, apostrophes or double spaces as one space
+  // ("Marie-Anne Essai" and "Marie Anne  ESSAI" are the same customer).
+  const nomPlat = (s) => plat(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const initiales = (nom) => nom.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p.charAt(0).toUpperCase()).join('') || '?';
 
   /* ───────────── The floating button and its panel ───────────── */
@@ -1049,15 +1052,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     if (!nom) { etat.conv = null; basculer(true); return null; }
     const dansListe = () => {
       const l = etat.liste || [];
-      const n = plat(nom);
-      return (id.length >= 15 && l.find((c) => c.oppId && c.oppId.slice(0, 15) === id.slice(0, 15))) || l.find((c) => plat(c.nom) === n) || l.find((c) => n.split(' ').every((m) => plat(c.nom).split(' ').includes(m))) || null;
+      const n = nomPlat(nom);
+      return (id.length >= 15 && l.find((c) => c.oppId && c.oppId.slice(0, 15) === id.slice(0, 15))) || l.find((c) => nomPlat(c.nom) === n) || l.find((c) => n.split(' ').every((m) => nomPlat(c.nom).split(' ').includes(m))) || null;
     };
     let c = dansListe();
     // Not in a list already read: looked for directly (Kanban card of the opportunity, line of the Message Center of
     // the same name, else the opportunity's account asked from Salesforce), without reading every conversation first.
     if (!c) {
       etat.recherche = '';
-      const n = plat(nom);
+      const n = nomPlat(nom);
       let gid = '';
       let oppId = '';
       if (id.length >= 15) for (const k of tous('c-rs-customer-kanban-card')) {
@@ -1071,7 +1074,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
         const g = t(k.gid, 80);
         if (!GID.test(g)) continue;
         const sonNom = t(k.name, 120).replace(/\s+/g, ' ').trim();
-        if (gid ? g === gid : plat(sonNom) === n) { memeNom += 1; trouve = { gid: g, nom: sonNom || 'Sans nom', civilite: t(k.salutation, 20), nonLu: false, oppId: OPP.test(oppId) ? oppId : '', dernier: null, repondu: false }; }
+        if (gid ? g === gid : nomPlat(sonNom) === n) { memeNom += 1; trouve = { gid: g, nom: sonNom || 'Sans nom', civilite: t(k.salutation, 20), nonLu: false, oppId: OPP.test(oppId) ? oppId : '', dernier: null, repondu: false }; }
       }
       if (memeNom !== 1) trouve = GID.test(gid) ? { gid, nom, civilite: '', nonLu: false, oppId: OPP.test(oppId) ? oppId : '', dernier: null, repondu: false } : null;
       if (!trouve && !gid) {
@@ -1081,10 +1084,19 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
         trouve = await compteDeLOpp(id).catch(() => null);
         etat.filLecture = false;
         if (etat.conv || etat.recherche) return null;
+        // Asked from Salesforce by the opportunity, yet a customer of the Message Center's own list (its name is
+        // written another way there): a customer of the Kanban, not one "outside" it.
+        if (trouve) for (const e of clients()) {
+          const k = objet(e.customer);
+          if (t(k.gid, 80) !== trouve.gid) continue;
+          trouve = { ...trouve, nom: t(k.name, 120).replace(/\s+/g, ' ').trim() || trouve.nom, civilite: t(k.salutation, 20) || trouve.civilite, hors: false };
+          break;
+        }
       }
       if (trouve) {
-        c = etat.autres.get(trouve.gid) || trouve;
-        etat.autres.set(c.gid, c);
+        c = trouver(trouve.gid) || trouve;
+        if (!trouve.hors) c.hors = false;
+        if (!(etat.liste && etat.liste.includes(c))) etat.autres.set(c.gid, c);
         if (!etat.ouvert) basculer(true, false);
         void ouvrirFil(c.gid, 0);
         return c;
