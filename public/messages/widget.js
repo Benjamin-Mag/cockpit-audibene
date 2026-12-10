@@ -9,7 +9,7 @@
   if (window.top !== window) return;
   // A newer copy takes the place of the one already in the page (extension reloaded without reloading Salesforce).
   // Shown in the panel, to tell which copy runs in the page; kept equal to the manifest (checked by the trial).
-  const VERSION = '0.12.2';
+  const VERSION = '0.13.0';
   const INSTANCE = Symbol.for('widgetMessages.instance');
   const EN_PAGE = Symbol.for('widgetMessages.version');
   const BASCULE = 'widget-messages:bascule';
@@ -38,6 +38,7 @@
     const envoyer = WebSocket.prototype.send;
     WebSocket.prototype.send = function (...args) {
       try {
+        if (this[Symbol.for('widgetMessages.aNous')]) return envoyer.apply(this, args);
         const u = typeof this.url === 'string' ? this.url : '';
         const quoi = u.startsWith(`${BASE}message-subscription`) ? 'messages' : u.startsWith(`${BASE}notifications`) ? 'notifs' : '';
         // The page opens new sockets when the connection drops: the latest one of each kind is the one kept.
@@ -109,6 +110,23 @@
     return s;
   }
 
+  /** The latest message of each conversation, eight questions in flight at most. */
+  async function derniers(socket, conversations) {
+    await avecCanal(socket, async (historique) => {
+      let suivant = 0;
+      const ouvrier = async () => {
+        while (suivant < conversations.length) {
+          const conv = conversations[suivant++];
+          const p = await historique(conv.gid, 1, 0, 3000);
+          if (!p) continue;
+          conv.repondu = true;
+          conv.dernier = (Array.isArray(p.messages) ? p.messages : []).slice(0, 1).map(message)[0] || null;
+        }
+      };
+      await Promise.all(Array.from({ length: 8 }, ouvrier));
+    });
+  }
+
   async function lireListe() {
     const elements = clients();
     if (!elements.length) return { ok: false, pasPret: true };
@@ -130,19 +148,7 @@
       vus.add(gid);
       conversations.push({ gid, nom: t(c.name, 120).replace(/\s+/g, ' ').trim() || 'Sans nom', civilite: t(c.salutation, 20), nonLu: false, oppId: opps.get(gid) || '', dernier: null, repondu: false });
     }
-    await avecCanal(socket, async (historique) => {
-      let suivant = 0;
-      const ouvrier = async () => {
-        while (suivant < conversations.length) {
-          const conv = conversations[suivant++];
-          const p = await historique(conv.gid, 1, 0, 3000);
-          if (!p) continue;
-          conv.repondu = true;
-          conv.dernier = (Array.isArray(p.messages) ? p.messages : []).slice(0, 1).map(message)[0] || null;
-        }
-      };
-      await Promise.all(Array.from({ length: 8 }, ouvrier));
-    });
+    await derniers(socket, conversations);
     conversations.sort((a, b) => (!a.dernier || !b.dernier ? (a.dernier ? -1 : b.dernier ? 1 : a.nom.localeCompare(b.nom, 'fr')) : b.dernier.t - a.dernier.t));
     return { ok: true, conversations };
   }
@@ -252,6 +258,61 @@
     });
   }
 
+  /* ───────────── Buddy mode: a colleague's conversations, read only ───────────── */
+  // Standing in for a colleague: the advisers of the same team are listed by Salesforce itself (same role, active),
+  // then the customers of the colleague's open opportunities, then the latest message of each, by the same socket.
+  // Nothing is written: no message can be sent from here and nothing is marked as read unless asked.
+  const ROLE = /^00E[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
+  const REQUETE_ROLE = 'query role($id: ID) { uiapi { query { User(where: { Id: { eq: $id } }, first: 1) { edges { node { Id UserRoleId { value } } } } } } }';
+  const REQUETE_COLLEGUES = 'query collegues($role: ID) { uiapi { query { User(where: { and: [{ UserRoleId: { eq: $role } }, { IsActive: { eq: true } }] }, first: 80, orderBy: { Name: { order: ASC } }) { edges { node { Id Name { value } } } } } } }';
+  const REQUETE_PIPE = 'query pipe($qui: ID) { uiapi { query { Opportunity(where: { and: [{ OwnerId: { eq: $qui } }, { IsClosed: { eq: false } }] }, first: 600, orderBy: { LastModifiedDate: { order: DESC } }) { edges { node { Id Account { Name { value } Salutation { value } GID__c { value } } } } } } } }';
+  const demander = async (nom, query, variables) => objet(objet(objet(objet(await aura('c.aura://RecordUiController.executeGraphQL', { queryInput: { operationName: nom, query, variables } })).data).uiapi).query);
+  async function lireCollegues() {
+    let moi = '';
+    try { moi = t(window.$A.get('$SObjectType.CurrentUser.Id'), 18); } catch { /* not Lightning */ }
+    const refus = { ok: false, msg: 'Salesforce n’a pas donné la liste de ton équipe : réessaie.' };
+    if (!UTILISATEUR.test(moi)) return refus;
+    const r = objet(await demander('role', REQUETE_ROLE, { id: moi }).catch(() => null));
+    const l = objet(r.User).edges;
+    const role = t(objet(objet(objet(Array.isArray(l) ? l[0] : null).node).UserRoleId).value, 18);
+    if (!ROLE.test(role)) return refus;
+    const c = objet(await demander('collegues', REQUETE_COLLEGUES, { role }).catch(() => null));
+    const lignes = objet(c.User).edges;
+    if (!Array.isArray(lignes)) return refus;
+    const collegues = [];
+    for (const x of lignes.slice(0, 80)) {
+      const n = objet(objet(x).node);
+      const id = t(n.Id, 18);
+      const nom = t(objet(n.Name).value, 120).replace(/\s+/g, ' ').trim();
+      if (UTILISATEUR.test(id) && nom && id.slice(0, 15) !== moi.slice(0, 15)) collegues.push({ id, nom });
+    }
+    return { ok: true, collegues };
+  }
+  async function lirePipe(qui) {
+    if (!UTILISATEUR.test(qui)) return { ok: false, msg: 'Collègue inconnu.' };
+    if (!clients().length && !canal()) return { ok: false, msg: 'Le Message Center n’est pas encore chargé dans cet onglet : ouvre une fois le Customer Kanban, puis reviens.' };
+    const socket = await attendreCanal();
+    if (!socket) return { ok: false, msg: 'Le Message Center de Salesforce ne répond pas : recharge Salesforce (F5).' };
+    const r = objet(await demander('pipe', REQUETE_PIPE, { qui }).catch(() => null));
+    const lignes = objet(r.Opportunity).edges;
+    if (!Array.isArray(lignes)) return { ok: false, msg: 'Salesforce n’a pas donné les patients de ce collègue : réessaie.' };
+    const conversations = [];
+    const vus = new Set();
+    for (const x of lignes.slice(0, 600)) {
+      const n = objet(objet(x).node);
+      const a = objet(n.Account);
+      const gid = t(objet(a.GID__c).value, 80);
+      const id = t(n.Id, 18);
+      if (!GID.test(gid) || !OPP.test(id) || vus.has(gid)) continue;
+      vus.add(gid);
+      conversations.push({ gid, nom: t(objet(a.Name).value, 120).replace(/\s+/g, ' ').trim() || 'Sans nom', civilite: t(objet(a.Salutation).value, 20), nonLu: false, oppId: id, dernier: null, repondu: false, buddy: true });
+    }
+    await derniers(socket, conversations);
+    // Only the customers who exchanged at least one message make a conversation.
+    const avec = conversations.filter((c) => c.dernier).sort((a, b) => b.dernier.t - a.dernier.t);
+    return { ok: true, conversations: avec, patients: conversations.length };
+  }
+
   /* ───────────── Readable times ───────────── */
   const JOURS = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
   const MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
@@ -288,8 +349,26 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .ancre .tete .fermer, .ancre .tete.du-patient .retour-liste { display: none; }
 .pastille:hover, .pastille.ouvert { background: var(--accent-fort); }
 .pastille svg { width: 24px; height: 24px; pointer-events: none; }
-.compte { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; min-width: 21px; height: 21px; padding: 0 5px; border: 2px solid #fff; border-radius: 999px; background: #c2574b; color: #fff; font-size: 12px; font-weight: 700; pointer-events: none; }
-.compte[hidden] { display: none; }
+.compte, .compte-b { position: absolute; top: -5px; right: -5px; display: grid; place-items: center; min-width: 21px; height: 21px; padding: 0 5px; border: 2px solid #fff; border-radius: 999px; background: #c2574b; color: #fff; font-size: 12px; font-weight: 700; pointer-events: none; }
+.compte[hidden], .compte-b[hidden] { display: none; }
+.compte-b { right: auto; left: -5px; background: var(--buddy); }
+.racine { --buddy: #6f5bb5; --buddy-doux: #ece8f8; --buddy-fort: #4d3d8f; }
+.qui { display: flex; gap: 6px; }
+.onglet { flex: 1; padding: 5px 10px; border: 1px solid #cdd6e1; border-radius: 999px; background: #f1f4f8; color: var(--gris); font: inherit; font-size: 13px; font-weight: 500; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; transition: background 320ms var(--ease), color 320ms var(--ease), border-color 320ms var(--ease); }
+.onglet i { margin-left: 5px; font-style: normal; opacity: 0.8; }
+.onglet:hover { border-color: var(--accent); color: var(--accent-fort); }
+.onglet.actif { background: var(--accent); border-color: var(--accent); color: #fff; }
+.onglet.de-buddy:hover { border-color: var(--buddy); color: var(--buddy-fort); }
+.onglet.de-buddy.actif { background: var(--buddy); border-color: var(--buddy); color: #fff; }
+.bandeau-buddy { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: var(--buddy-doux); color: var(--buddy-fort); font-size: 13px; line-height: 1.35; }
+.bandeau-buddy span { flex: 1; min-width: 0; }
+.bandeau-buddy button, .pied.de-buddy button { flex: none; padding: 3px 10px; border: 1px solid #b9aee0; border-radius: 999px; background: #fff; color: var(--buddy-fort); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background 320ms var(--ease); }
+.bandeau-buddy button:hover, .pied.de-buddy button:hover:not(:disabled) { background: var(--buddy-doux); }
+.pied.de-buddy button:disabled { opacity: 0.6; cursor: default; }
+.vue-buddy .filtre.actif { background: var(--buddy); border-color: var(--buddy); }
+.vue-buddy .avatar { background: var(--buddy-doux); color: var(--buddy-fort); }
+.vue-buddy .point { background: var(--buddy); }
+.tete.de-buddy { box-shadow: inset 0 3px 0 var(--buddy); }
 .pastille.arrive { animation: arrive 1100ms var(--ease); }
 @keyframes arrive { 0%, 100% { transform: none; } 35% { transform: scale(1.16); } 70% { transform: scale(0.98); } }
 @keyframes ouvre { from { opacity: 0; transform: translateY(10px) scale(0.97); } to { opacity: 1; transform: none; } }
@@ -413,7 +492,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   dessin.append(bulle);
   const compteur = el('span', 'compte');
   compteur.hidden = true;
-  bouton.append(dessin, compteur);
+  const compteurBuddy = el('span', 'compte-b');
+  compteurBuddy.hidden = true;
+  bouton.append(dessin, compteur, compteurBuddy);
   racine.append(bouton);
   const CLE_PASTILLE = 'widgetMessagesPastille';
   let posP = null;
@@ -457,7 +538,107 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   const etat = { ouvert: false, lecture: false, liste: null, erreur: '', pasPret: false, luA: 0, filtre: 'tous', recherche: '', conv: null, fils: new Map(), filErreur: '', filLecture: false, brouillons: new Map(), envoi: null, envoiErreur: '',
     retour: { ouvert: false, genre: 'bug', texte: '', envoi: false, fait: false, erreur: '' },
     ailleurs: { q: '', lecture: false, resultats: null, erreur: '' }, autres: new Map() };
-  const trouver = (gid) => (etat.liste ? etat.liste.find((c) => c.gid === gid) : null) || etat.autres.get(gid) || null;
+  // Buddy mode: the colleague stood in for (kept on this computer, so the second mark comes back after a reload), the
+  // colleague's conversations, and what was marked as read from here.
+  const CLE_BUDDY = 'widgetMessages.buddy';
+  const buddy = { qui: null, vue: false, choix: false, collegues: null, colLecture: false, colErreur: '', liste: null, patients: 0, lecture: false, erreur: '', luA: 0, essaiA: 0, filtre: 'tous', recherche: '', lus: new Set(), nonLus: null, socket: null, ecouteA: 0 };
+  try { const b = objet(JSON.parse(localStorage.getItem(CLE_BUDDY) || 'null')); if (UTILISATEUR.test(t(b.id, 18)) && t(b.nom, 120)) buddy.qui = { id: t(b.id, 18), nom: t(b.nom, 120) }; } catch { /* nobody kept */ }
+  const prenom = (nom) => nom.split(' ')[0] || nom;
+  const duBuddy = (gid) => (buddy.liste ? buddy.liste.find((c) => c.gid === gid) : null) || null;
+  const trouver = (gid) => (etat.liste ? etat.liste.find((c) => c.gid === gid) : null) || etat.autres.get(gid) || duBuddy(gid);
+  const enAttente = () => (buddy.liste || []).filter((c) => c.dernier && c.dernier.entrant).length;
+  // What the second mark counts: the colleague's customers the service says have something unread.
+  const nonLuBuddy = (gid) => !!buddy.nonLus && buddy.nonLus.has(gid);
+  const nbBuddy = () => (buddy.nonLus ? (buddy.liste || []).filter((c) => buddy.nonLus.has(c.gid)).length : 0);
+  // "Unread" for the colleague's customers: the service says it on its notices channel to whoever subscribes with
+  // their ids. The widget asks on a socket of its own, opened at the address of the page's one, so that what the
+  // page itself subscribed to is left alone. Only listened to: nothing but the subscription is sent on it.
+  const A_NOUS = Symbol.for('widgetMessages.aNous');
+  function fermerEcoute() {
+    const ws = buddy.socket;
+    buddy.socket = null;
+    if (ws) try { ws.close(); } catch { /* already closed */ }
+  }
+  async function rafraichirBuddy(gid) {
+    const socket = canal();
+    const conv = duBuddy(gid);
+    if (!socket || !conv) return;
+    const p = await avecCanal(socket, (historique) => historique(gid, 1, 0, 4000)).catch(() => null);
+    const m = p ? (Array.isArray(p.messages) ? p.messages : []).slice(0, 1).map(message)[0] : null;
+    if (!m || !buddy.liste || !buddy.liste.includes(conv)) return;
+    conv.dernier = m;
+    etat.fils.delete(gid);
+    buddy.liste = [conv, ...buddy.liste.filter((c) => c !== conv)];
+    if (etat.ouvert && buddy.vue && !etat.conv) dessiner();
+  }
+  function ecouterBuddy() {
+    fermerEcoute();
+    const page = window[CLE] && window[CLE].notifs;
+    const gids = (buddy.liste || []).map((c) => c.gid);
+    buddy.ecouteA = Date.now();
+    if (!page || typeof page.url !== 'string' || !page.url.startsWith(`${BASE}notifications`) || !gids.length) return;
+    let ws;
+    try { ws = new WebSocket(page.url); ws[A_NOUS] = true; } catch { return; }
+    buddy.socket = ws;
+    const abonner = () => { try { ws.send(JSON.stringify({ event: 'subscribe', payload: { accountGids: gids } })); } catch { /* closed meanwhile */ } };
+    ws.addEventListener('message', (e) => {
+      if (buddy.socket !== ws || typeof e.data !== 'string' || e.data.length > 500000 || !e.data.startsWith('{"event":"unread_update"')) return;
+      let p;
+      try { p = objet(objet(JSON.parse(e.data)).payload); } catch { return; }
+      if (p.snapshot === true || !buddy.nonLus) buddy.nonLus = new Set();
+      for (const v of (Array.isArray(p.results) ? p.results : []).slice(0, 700)) {
+        const gid = t(objet(v).accountGid, 80);
+        if (!duBuddy(gid)) continue;
+        if (v.hasUnread === true) { buddy.nonLus.add(gid); if (p.snapshot !== true) void rafraichirBuddy(gid); } else if (v.hasUnread === false) buddy.nonLus.delete(gid);
+      }
+      pastilleBuddy();
+      if (etat.ouvert && (buddy.vue || (etat.conv && duBuddy(etat.conv)))) dessiner(false);
+    });
+    if (ws.readyState === 1) abonner(); else ws.addEventListener('open', abonner, { once: true });
+  }
+  function pastilleBuddy() {
+    const n = buddy.qui && buddy.liste ? nbBuddy() : 0;
+    compteurBuddy.textContent = n > 99 ? '99+' : String(n);
+    compteurBuddy.hidden = !buddy.qui || n === 0;
+    bouton.title = buddy.qui ? `Messages (Alt+Maj+M) · Buddy ${prenom(buddy.qui.nom)} : ${n} patient${n > 1 ? 's' : ''} non lu${n > 1 ? 's' : ''}` : 'Messages (Alt+Maj+M)';
+  }
+  async function lireBuddy() {
+    const qui = buddy.qui;
+    if (!qui || buddy.lecture) return;
+    buddy.lecture = true; buddy.erreur = ''; buddy.essaiA = Date.now();
+    if (etat.ouvert) dessiner();
+    const r = await lirePipe(qui.id).catch(() => ({ ok: false, msg: 'Lecture impossible : recharge Salesforce (F5).' }));
+    buddy.lecture = false;
+    // The colleague changed, or the mode was left, while reading.
+    if (buddy.qui !== qui) return;
+    if (r.ok) {
+      for (const c of buddy.liste || []) etat.fils.delete(c.gid);
+      buddy.liste = r.conversations; buddy.patients = r.patients; buddy.luA = Date.now();
+      ecouterBuddy();
+    } else buddy.erreur = r.msg;
+    pastilleBuddy();
+    if (etat.ouvert) dessiner(false);
+  }
+  async function chargerCollegues() {
+    if (buddy.colLecture || buddy.collegues) return;
+    buddy.colLecture = true; buddy.colErreur = '';
+    dessiner();
+    const r = await lireCollegues().catch(() => ({ ok: false, msg: 'Lecture impossible : recharge Salesforce (F5).' }));
+    buddy.colLecture = false;
+    if (r.ok) buddy.collegues = r.collegues; else buddy.colErreur = r.msg;
+    dessiner();
+  }
+  function choisirBuddy(qui) {
+    for (const c of buddy.liste || []) etat.fils.delete(c.gid);
+    fermerEcoute();
+    buddy.nonLus = null;
+    buddy.qui = qui; buddy.liste = null; buddy.patients = 0; buddy.erreur = ''; buddy.luA = 0; buddy.choix = false; buddy.lus = new Set(); buddy.recherche = ''; buddy.filtre = 'tous';
+    buddy.vue = !!qui;
+    try { if (qui) localStorage.setItem(CLE_BUDDY, JSON.stringify(qui)); else localStorage.removeItem(CLE_BUDDY); } catch { /* not kept */ }
+    pastilleBuddy();
+    dessiner();
+    if (qui) void lireBuddy();
+  }
 
   async function chercherAilleurs() {
     const q = etat.recherche.trim();
@@ -578,7 +759,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   async function compter(gid) {
     const socket = canal();
     // Not while a reading of the widget is under way (their answers would be mixed up), nor before the socket is known.
-    if (!socket || etat.lecture || etat.filLecture) { setTimeout(() => void compter(gid), 1500); return; }
+    if (!socket || etat.lecture || etat.filLecture || buddy.lecture) { setTimeout(() => void compter(gid), 1500); return; }
     aCompter.delete(gid);
     const p = await avecCanal(socket, (historique) => historique(gid, 20, 0, 6000)).catch(() => null);
     if (!p) { if (luAvant(gid) && !luJusqua.has(gid)) { incertains.add(gid); pastille(); } return; }
@@ -595,7 +776,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     if (dejaLu) { vusIci.add(gid); marquerLu(gid); }
     else if (anciens.has(gid)) k += 1; else if (!k && (marques.has(gid) || signales.has(gid))) { anciens.add(gid); k = 1; }
     if (avantPage && k) luJusqua.set(gid, avantPage);
-    const enVue = etat.ouvert && etat.conv === gid;
+    const enVue = etat.ouvert && etat.conv === gid && !(trouver(gid) || {}).buddy;
     const avant = neufs.get(gid) || 0;
     if (enVue) { neufs.delete(gid); anciens.delete(gid); noterLu(gid); marquerLu(gid); } else if (k) { neufs.set(gid, k); vusIci.delete(gid); } else neufs.delete(gid);
     const conv = etat.liste ? etat.liste.find((c) => c.gid === gid) : null;
@@ -642,7 +823,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   const branches = new WeakSet();
   const brancher = () => {
     const s = window[CLE];
-    for (const socket of s ? [s.messages, s.notifs] : []) if (socket && !branches.has(socket)) { branches.add(socket); socket.addEventListener('message', surArrivee); }
+    for (const socket of s ? [s.messages, s.notifs] : []) if (socket && !socket[Symbol.for('widgetMessages.aNous')] && !branches.has(socket)) { branches.add(socket); socket.addEventListener('message', surArrivee); }
   };
 
   let dit = -1;
@@ -658,7 +839,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   }
 
   // A conversation opened straight away (ouvrirPatient) leaves the list unread: it is read when the list is shown.
-  function listeVoulue() { if (etat.ouvert && !etat.liste && !etat.lecture && !etat.erreur && !etat.pasPret) void relire(); }
+  function listeVoulue() { if (etat.ouvert && !buddy.vue && !etat.liste && !etat.lecture && !etat.erreur && !etat.pasPret) void relire(); }
 
   async function relire() {
     if (etat.lecture) return;
@@ -676,8 +857,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     etat.conv = gid; etat.filErreur = '';
     const ouvert = trouver(gid);
     // Opened here is read everywhere, as when the Message Center opens a conversation.
-    if (page === 0) { marquerLu(gid); if (ouvert) ouvert.nonLu = false; }
-    vuIci(gid);
+    // A colleague's conversation (buddy mode) is only looked at: the colleague keeps the notification.
+    const deBuddy = !!(ouvert && ouvert.buddy);
+    if (page === 0 && !deBuddy) { marquerLu(gid); if (ouvert) ouvert.nonLu = false; }
+    if (!deBuddy) vuIci(gid);
     const connu = etat.fils.get(gid);
     if (connu && page === 0) { dessiner(); return; }
     etat.filLecture = true;
@@ -871,13 +1054,126 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
       b.addEventListener('click', () => { etat.filtre = cle; dessiner(); });
       filtres.append(b);
     }
-    outils.append(champ, filtres);
+    outils.append(ongletsQui(), champ, filtres);
     remplir();
     const pied = el('div', 'pied', 'Clique sur un patient pour lire ses messages et lui répondre.');
     pied.append(el('span', 'version', `v${VERSION}`, { title: 'Version du widget chargée dans cette page' }));
     const signaler = el('button', 'signaler', 'Un bug ? Une idée ?', { type: 'button', title: 'Signaler un bug du widget ou demander une amélioration' });
     signaler.addEventListener('click', () => { etat.retour.ouvert = true; etat.retour.fait = false; dessiner(); });
     pied.append(el('br'), signaler);
+    return [tete, outils, corps, pied];
+  }
+
+  // Mine, or a colleague's: one row at the top of the list.
+  function ongletsQui() {
+    const rang = el('div', 'qui', null, { role: 'group', 'aria-label': 'Messages de qui' });
+    const moi = el('button', `onglet${buddy.vue ? '' : ' actif'}`, 'Mes messages', { type: 'button', 'aria-pressed': String(!buddy.vue) });
+    moi.addEventListener('click', () => { buddy.vue = false; buddy.choix = false; dessiner(); listeVoulue(); });
+    const n = buddy.qui && buddy.liste ? nbBuddy() : 0;
+    const lui = el('button', `onglet de-buddy${buddy.vue ? ' actif' : ''}`, buddy.qui ? `Buddy : ${prenom(buddy.qui.nom)}` : 'Buddy mode', { type: 'button', 'aria-pressed': String(buddy.vue), title: buddy.qui ? `Les messages de ${buddy.qui.nom}` : 'Voir les messages d’un collègue que tu remplaces' });
+    if (n) lui.append(el('i', '', String(n)));
+    lui.addEventListener('click', () => {
+      buddy.vue = true;
+      if (!buddy.qui) { buddy.choix = true; void chargerCollegues(); }
+      else if (!buddy.lecture && (!buddy.liste || Date.now() - buddy.luA > 60000)) void lireBuddy();
+      dessiner();
+    });
+    rang.append(moi, lui);
+    return rang;
+  }
+
+  function vueBuddyDom() {
+    const b = buddy;
+    const choisit = b.choix || !b.qui;
+    const tete = el('div', 'tete de-buddy');
+    const titre = el('h2', '', choisit ? 'Buddy mode' : `Messages de ${prenom(b.qui.nom)}`);
+    titre.append(el('small', '', choisit ? 'Choisis le collègue que tu remplaces' : b.lecture ? 'Lecture de ses conversations…' : b.liste ? `${b.liste.length} conversation${b.liste.length > 1 ? 's' : ''} · ${b.patients} patients · lu à ${heure(b.luA)}` : ''));
+    const relireB = el('button', 'rond', '↻', { type: 'button', title: 'Relire ses messages', 'aria-label': 'Relire ses messages' });
+    relireB.disabled = b.lecture || choisit;
+    relireB.addEventListener('click', () => void lireBuddy());
+    const fermerB = el('button', 'rond', '✕', { type: 'button', title: 'Fermer (Échap)', 'aria-label': 'Fermer' });
+    fermerB.addEventListener('click', () => basculer(false));
+    tete.append(titre, relireB, fermerB);
+
+    const outils = el('div', 'outils');
+    outils.append(ongletsQui());
+    const corps = el('div', 'corps');
+    const pied = el('div', 'pied', 'Buddy mode : lecture seule. Rien n’est marqué lu sans ton clic.');
+    pied.append(el('span', 'version', `v${VERSION}`, { title: 'Version du widget chargée dans cette page' }));
+    if (choisit) {
+      if (b.colLecture) corps.append(el('div', 'barre'), el('div', 'barre'), el('div', 'barre courte'));
+      else if (b.colErreur) {
+        const i = el('p', 'info', b.colErreur);
+        const encore = el('button', '', 'Réessayer', { type: 'button' });
+        encore.addEventListener('click', () => void chargerCollegues());
+        i.append(el('br'), encore);
+        corps.append(i);
+      } else {
+        for (const c of b.collegues || []) {
+          const l = el('button', `ligne collegue${b.qui && b.qui.id === c.id ? ' nonlu' : ''}`, null, { type: 'button' });
+          l.append(el('span', 'avatar', initiales(c.nom)), el('span', 'nom', c.nom, { title: c.nom }), el('span', 'apercu', b.qui && b.qui.id === c.id ? 'Ton buddy en ce moment' : 'Voir ses messages'));
+          l.addEventListener('click', () => choisirBuddy({ id: c.id, nom: c.nom }));
+          corps.append(l);
+        }
+        if (b.collegues && !b.collegues.length) corps.append(el('p', 'info', 'Aucun collègue trouvé dans ton équipe.'));
+      }
+      if (b.qui) {
+        const bandeau = el('div', 'bandeau-buddy');
+        const garder = el('button', '', 'Annuler', { type: 'button' });
+        garder.addEventListener('click', () => { b.choix = false; dessiner(); });
+        bandeau.append(el('span', '', `Buddy actuel : ${b.qui.nom}`), garder);
+        outils.append(bandeau);
+      }
+      return [tete, outils, corps, pied];
+    }
+    const bandeau = el('div', 'bandeau-buddy');
+    const changer = el('button', '', 'Changer', { type: 'button', title: 'Choisir un autre collègue' });
+    changer.addEventListener('click', () => { b.choix = true; void chargerCollegues(); dessiner(); });
+    const arreter = el('button', '', 'Arrêter', { type: 'button', title: 'Quitter le buddy mode' });
+    arreter.addEventListener('click', () => choisirBuddy(null));
+    bandeau.append(el('span', '', `Tu regardes les messages de ${b.qui.nom}.`), changer, arreter);
+    const passeB = (c) => {
+      if (b.filtre === 'attente' && !(c.dernier && c.dernier.entrant)) return false;
+      if (b.filtre === 'nonlus' && !nonLuBuddy(c.gid)) return false;
+      const q = plat(b.recherche.trim());
+      return !q || plat(`${c.nom} ${c.dernier ? c.dernier.texte : ''}`).includes(q);
+    };
+    const remplir = () => {
+      corps.replaceChildren();
+      if (b.erreur && !b.liste) {
+        const i = el('p', 'info', b.erreur);
+        const encore = el('button', '', 'Réessayer', { type: 'button' });
+        encore.addEventListener('click', () => void lireBuddy());
+        i.append(el('br'), encore);
+        corps.append(i);
+        return;
+      }
+      if (!b.liste) { corps.append(el('div', 'barre'), el('div', 'barre'), el('div', 'barre courte'), el('p', 'info', 'La lecture de ses conversations peut prendre jusqu’à une minute.')); return; }
+      const visibles = b.liste.filter(passeB);
+      for (const c of visibles) {
+        const attend = c.dernier.entrant;
+        const neuf = nonLuBuddy(c.gid);
+        const l = el('button', `ligne${neuf ? ' nonlu' : ''}`, null, { type: 'button' });
+        l.append(el('span', 'avatar', initiales(c.nom)), el('span', 'nom', c.nom, { title: c.nom }), el('span', 'quand', quandCourt(c.dernier.t)),
+          el('span', 'apercu', `${attend ? '' : `${prenom(b.qui.nom)} : `}${c.dernier.texte.replace(/\s+/g, ' ') || 'Message sans texte'}`, { title: c.dernier.texte }));
+        if (neuf) l.append(el('span', 'point', null, { role: 'img', 'aria-label': 'Non lu' }));
+        l.addEventListener('click', () => void ouvrirFil(c.gid, 0));
+        corps.append(l);
+      }
+      if (!visibles.length) corps.append(el('p', 'info', b.liste.length ? 'Aucune conversation avec ce filtre.' : 'Aucun message échangé avec ses patients.'));
+    };
+    const champ = el('input', 'recherche', null, { type: 'search', placeholder: 'Chercher un patient, un mot…', 'aria-label': 'Chercher dans ses messages' });
+    champ.value = b.recherche;
+    champ.addEventListener('input', () => { b.recherche = champ.value; remplir(); });
+    const filtres = el('div', 'filtres', null, { role: 'group', 'aria-label': 'Filtrer' });
+    for (const [cle, libelle, n] of [['tous', 'Tous', (b.liste || []).length], ['nonlus', 'Non lus', nbBuddy()], ['attente', 'Sans réponse', enAttente()]]) {
+      const f = el('button', `filtre${b.filtre === cle ? ' actif' : ''}`, libelle, { type: 'button', 'aria-pressed': String(b.filtre === cle) });
+      f.append(el('i', '', String(n)));
+      f.addEventListener('click', () => { b.filtre = cle; dessiner(); });
+      filtres.append(f);
+    }
+    outils.append(bandeau, champ, filtres);
+    remplir();
     return [tete, outils, corps, pied];
   }
 
@@ -889,10 +1185,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     const lien = el('button', 'nomlien', `${conv.civilite ? `${conv.civilite} ` : ''}${conv.nom}`, { type: 'button', title: `${conv.nom} : ouvrir son opportunité dans Salesforce` });
     lien.addEventListener('click', () => void ouvrirFiche(conv));
     titre.append(lien);
-    titre.append(el('small', '', conv.hors ? 'Hors de ton Kanban' : conv.dernier && conv.dernier.entrant ? 'Attend ta réponse' : conv.dernier ? 'En attente du patient' : 'Aucun message'));
+    titre.append(el('small', '', conv.buddy && buddy.qui ? `Buddy · patient de ${buddy.qui.nom}` : conv.hors ? 'Hors de ton Kanban' : conv.dernier && conv.dernier.entrant ? 'Attend ta réponse' : conv.dernier ? 'En attente du patient' : 'Aucun message'));
     const fermerB = el('button', 'rond fermer', '✕', { type: 'button', title: 'Fermer (Échap)', 'aria-label': 'Fermer' });
     fermerB.addEventListener('click', () => basculer(false));
     if (ancre && ancre.gid === conv.gid) tete.classList.add('du-patient');
+    if (conv.buddy) tete.classList.add('de-buddy');
     tete.append(retour, titre, fermerB);
 
     const corps = el('div', 'corps fil');
@@ -917,6 +1214,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
         corps.append(b);
       }
       if (enBas) requestAnimationFrame(() => { corps.scrollTop = corps.scrollHeight; });
+    }
+    if (conv.buddy) {
+      // Read only: no message leaves from here, and the colleague keeps the notification unless asked otherwise.
+      const pied = el('div', 'pied ecrire de-buddy');
+      const sous = el('div', 'sous');
+      const fait = buddy.lus.has(conv.gid);
+      const rien = !fait && !nonLuBuddy(conv.gid);
+      const luB = el('button', '', fait ? 'Marqué lu ✓' : rien ? 'Déjà lu' : 'Marquer comme lu', { type: 'button', title: buddy.qui ? `Éteint la notification de ce patient, aussi chez ${buddy.qui.nom}` : '' });
+      luB.disabled = fait || rien;
+      luB.addEventListener('click', () => { buddy.lus.add(conv.gid); marquerLu(conv.gid); if (buddy.nonLus) buddy.nonLus.delete(conv.gid); pastilleBuddy(); dessiner(false); });
+      const fiche = el('button', '', 'Ouvrir la fiche', { type: 'button', title: 'Ouvrir son opportunité dans Salesforce' });
+      fiche.addEventListener('click', () => void ouvrirFiche(conv));
+      sous.append(el('span', '', 'Buddy mode : lecture seule'), luB, fiche);
+      pied.append(sous);
+      return [tete, corps, pied];
     }
     // Writing: the text leaves only on the button (or Ctrl+Enter), to the customer named in the field.
     const pied = el('div', 'pied ecrire');
@@ -952,7 +1264,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     const garderFocus = !conv && ombre.activeElement && ombre.activeElement.classList.contains('recherche');
     const garderSaisie = !!conv && ombre.activeElement && ombre.activeElement.classList.contains('saisie');
     const garderRetour = ombre.activeElement && ombre.activeElement.classList.contains('retour');
-    panneau.replaceChildren(...(etat.retour.ouvert && !conv ? vueRetourDom() : conv ? vueFilDom(conv, enBas) : vueListeDom()));
+    const enBuddy = buddy.vue && !conv && !etat.retour.ouvert;
+    panneau.classList.toggle('vue-buddy', enBuddy);
+    panneau.replaceChildren(...(etat.retour.ouvert && !conv ? vueRetourDom() : conv ? vueFilDom(conv, enBas) : enBuddy ? vueBuddyDom() : vueListeDom()));
     if (garderRetour && panneau.querySelector('.retour') && !etat.retour.envoi) panneau.querySelector('.retour').focus();
     if (!conv && !etat.retour.ouvert) { panneau.querySelector('.corps').scrollTop = defilement; if (garderFocus) panneau.querySelector('.recherche').focus(); }
     if (garderSaisie && !etat.envoi) panneau.querySelector('.saisie').focus();
@@ -968,7 +1282,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     bouton.setAttribute('aria-expanded', String(ouvrir));
     dessiner();
     // Read on opening when nothing is known yet or the list is older than a minute.
-    if (lire && ouvrir && !etat.lecture && (!etat.liste || Date.now() - etat.luA > 60000)) void relire();
+    if (lire && ouvrir && !etat.lecture && !buddy.vue && (!etat.liste || Date.now() - etat.luA > 60000)) void relire();
+    if (lire && ouvrir && buddy.vue && buddy.qui && !buddy.lecture && (!buddy.liste || Date.now() - buddy.luA > 60000)) void lireBuddy();
     if (ouvrir && panneau) panneau.focus();
   }
 
@@ -1165,12 +1480,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   brancher();
   if (window[CLE]) window[CLE].auChangement = brancher;
   const ecoute = setInterval(() => { brancher(); direLus(); }, 3000);
-  const tic = setInterval(() => { poser(); pastille(); if (etat.ouvert && !etat.conv && !etat.retour.ouvert && !etat.lecture && etat.liste && Date.now() - etat.luA > 120000) void relire(); }, 20000);
+  // The colleague's conversations are read again every five minutes while the buddy mode is on (a failed reading
+  // is tried again after one minute).
+  const buddyDu = () => !!buddy.qui && !buddy.lecture && !etat.lecture && Date.now() - buddy.luA > 300000 && Date.now() - buddy.essaiA > 60000;
+  const tic = setInterval(() => { poser(); pastille(); if (buddyDu()) void lireBuddy(); else if (buddy.qui && buddy.liste && !buddy.lecture && (!buddy.socket || buddy.socket.readyState > 1) && Date.now() - buddy.ecouteA > 60000) ecouterBuddy(); if (etat.ouvert && !etat.conv && !etat.retour.ouvert && !etat.lecture && etat.liste && Date.now() - etat.luA > 120000) void relire(); }, 20000);
   setTimeout(() => { if (!retire) pastille(); }, 4000);
+  setTimeout(() => { if (!retire && buddy.qui) void lireBuddy(); }, 9000);
   window[INSTANCE] = () => {
     retire = true;
     clearInterval(tic);
     clearInterval(ecoute);
+    fermerEcoute();
     veille.disconnect();
     try { const s = window[CLE]; if (s.auChangement === brancher) s.auChangement = null; for (const x of [s.messages, s.notifs]) if (x) x.removeEventListener('message', surArrivee); } catch { /* sockets gone */ }
     document.removeEventListener(BASCULE, surBascule);

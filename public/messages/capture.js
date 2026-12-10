@@ -11,6 +11,8 @@
     const envoyer = WebSocket.prototype.send;
     WebSocket.prototype.send = function (...args) {
       try {
+        // The widget's own socket (buddy mode) is not one of the page's.
+        if (this[Symbol.for('widgetMessages.aNous')]) return envoyer.apply(this, args);
         const u = typeof this.url === 'string' ? this.url : '';
         const quoi = u.startsWith(`${BASE}message-subscription`) ? 'messages' : u.startsWith(`${BASE}notifications`) ? 'notifs' : '';
         // The page opens new sockets when the connection drops: the latest one of each kind is the one kept.
