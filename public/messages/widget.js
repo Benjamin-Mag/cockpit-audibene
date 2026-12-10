@@ -9,7 +9,7 @@
   if (window.top !== window) return;
   // A newer copy takes the place of the one already in the page (extension reloaded without reloading Salesforce).
   // Shown in the panel, to tell which copy runs in the page; kept equal to the manifest (checked by the trial).
-  const VERSION = '0.13.0';
+  const VERSION = '0.13.1';
   const INSTANCE = Symbol.for('widgetMessages.instance');
   const EN_PAGE = Symbol.for('widgetMessages.version');
   const BASCULE = 'widget-messages:bascule';
@@ -554,11 +554,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   // their ids. The widget asks on a socket of its own, opened at the address of the page's one, so that what the
   // page itself subscribed to is left alone. Only listened to: nothing but the subscription is sent on it.
   const A_NOUS = Symbol.for('widgetMessages.aNous');
+  // The service takes 500 ids at most in one subscription (seen on the real one): one socket per 500 customers.
+  const LOT = 500;
   function fermerEcoute() {
-    const ws = buddy.socket;
+    const tous = buddy.socket || [];
     buddy.socket = null;
-    if (ws) try { ws.close(); } catch { /* already closed */ }
+    for (const ws of tous) try { ws.close(); } catch { /* already closed */ }
   }
+  const ecouteCoupee = () => !buddy.socket || !buddy.socket.length || buddy.socket.some((ws) => ws.readyState > 1);
   async function rafraichirBuddy(gid) {
     const socket = canal();
     const conv = duBuddy(gid);
@@ -575,17 +578,24 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     fermerEcoute();
     const page = window[CLE] && window[CLE].notifs;
     const gids = (buddy.liste || []).map((c) => c.gid);
-    buddy.ecouteA = Date.now();
+    buddy.ecouteA = page ? Date.now() : Date.now() - 45000;
     if (!page || typeof page.url !== 'string' || !page.url.startsWith(`${BASE}notifications`) || !gids.length) return;
+    const ouverts = [];
+    buddy.socket = ouverts;
+    for (let i = 0; i < gids.length; i += LOT) ecouterLot(page.url, gids.slice(i, i + LOT), ouverts);
+  }
+  function ecouterLot(adresse, gids, ouverts) {
     let ws;
-    try { ws = new WebSocket(page.url); ws[A_NOUS] = true; } catch { return; }
-    buddy.socket = ws;
+    try { ws = new WebSocket(adresse); ws[A_NOUS] = true; } catch { return; }
+    ouverts.push(ws);
     const abonner = () => { try { ws.send(JSON.stringify({ event: 'subscribe', payload: { accountGids: gids } })); } catch { /* closed meanwhile */ } };
     ws.addEventListener('message', (e) => {
-      if (buddy.socket !== ws || typeof e.data !== 'string' || e.data.length > 500000 || !e.data.startsWith('{"event":"unread_update"')) return;
+      if (buddy.socket !== ouverts || typeof e.data !== 'string' || e.data.length > 500000 || !e.data.startsWith('{"event":"unread_update"')) return;
       let p;
       try { p = objet(objet(JSON.parse(e.data)).payload); } catch { return; }
-      if (p.snapshot === true || !buddy.nonLus) buddy.nonLus = new Set();
+      if (!buddy.nonLus) buddy.nonLus = new Set();
+      // A snapshot says everything about the customers of this socket, and nothing about the others.
+      if (p.snapshot === true) for (const g of gids) buddy.nonLus.delete(g);
       for (const v of (Array.isArray(p.results) ? p.results : []).slice(0, 700)) {
         const gid = t(objet(v).accountGid, 80);
         if (!duBuddy(gid)) continue;
@@ -1483,7 +1493,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   // The colleague's conversations are read again every five minutes while the buddy mode is on (a failed reading
   // is tried again after one minute).
   const buddyDu = () => !!buddy.qui && !buddy.lecture && !etat.lecture && Date.now() - buddy.luA > 300000 && Date.now() - buddy.essaiA > 60000;
-  const tic = setInterval(() => { poser(); pastille(); if (buddyDu()) void lireBuddy(); else if (buddy.qui && buddy.liste && !buddy.lecture && (!buddy.socket || buddy.socket.readyState > 1) && Date.now() - buddy.ecouteA > 60000) ecouterBuddy(); if (etat.ouvert && !etat.conv && !etat.retour.ouvert && !etat.lecture && etat.liste && Date.now() - etat.luA > 120000) void relire(); }, 20000);
+  const tic = setInterval(() => { poser(); pastille(); if (buddyDu()) void lireBuddy(); else if (buddy.qui && buddy.liste && !buddy.lecture && ecouteCoupee() && Date.now() - buddy.ecouteA > 60000) ecouterBuddy(); if (etat.ouvert && !etat.conv && !etat.retour.ouvert && !etat.lecture && etat.liste && Date.now() - etat.luA > 120000) void relire(); }, 20000);
   setTimeout(() => { if (!retire) pastille(); }, 4000);
   setTimeout(() => { if (!retire && buddy.qui) void lireBuddy(); }, 9000);
   window[INSTANCE] = () => {
