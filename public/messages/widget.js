@@ -9,7 +9,7 @@
   if (window.top !== window) return;
   // A newer copy takes the place of the one already in the page (extension reloaded without reloading Salesforce).
   // Shown in the panel, to tell which copy runs in the page; kept equal to the manifest (checked by the trial).
-  const VERSION = '0.13.1';
+  const VERSION = '0.13.2';
   const INSTANCE = Symbol.for('widgetMessages.instance');
   const EN_PAGE = Symbol.for('widgetMessages.version');
   const BASCULE = 'widget-messages:bascule';
@@ -263,7 +263,9 @@
   // then the customers of the colleague's open opportunities, then the latest message of each, by the same socket.
   // Nothing is written: no message can be sent from here and nothing is marked as read unless asked.
   const ROLE = /^00E[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
-  const REQUETE_ROLE = 'query role($id: ID) { uiapi { query { User(where: { Id: { eq: $id } }, first: 1) { edges { node { Id UserRoleId { value } } } } } } }';
+  const REQUETE_ROLE = 'query role($id: ID) { uiapi { query { User(where: { Id: { eq: $id } }, first: 1) { edges { node { Id UserRoleId { value } UserRole { Name { value } } } } } } } }';
+  // Every team of the same family: roles named like the adviser's own, up to the number (« … Team 001 », « … Team 002 »).
+  const REQUETE_EQUIPES = 'query equipes($n: String) { uiapi { query { User(where: { and: [{ UserRole: { Name: { like: $n } } }, { IsActive: { eq: true } }] }, first: 200, orderBy: { Name: { order: ASC } }) { edges { node { Id Name { value } UserRole { Name { value } } } } } } } }';
   const REQUETE_COLLEGUES = 'query collegues($role: ID) { uiapi { query { User(where: { and: [{ UserRoleId: { eq: $role } }, { IsActive: { eq: true } }] }, first: 80, orderBy: { Name: { order: ASC } }) { edges { node { Id Name { value } } } } } } }';
   const REQUETE_PIPE = 'query pipe($qui: ID) { uiapi { query { Opportunity(where: { and: [{ OwnerId: { eq: $qui } }, { IsClosed: { eq: false } }] }, first: 600, orderBy: { LastModifiedDate: { order: DESC } }) { edges { node { Id Account { Name { value } Salutation { value } GID__c { value } } } } } } } }';
   const demander = async (nom, query, variables) => objet(objet(objet(objet(await aura('c.aura://RecordUiController.executeGraphQL', { queryInput: { operationName: nom, query, variables } })).data).uiapi).query);
@@ -274,18 +276,28 @@
     if (!UTILISATEUR.test(moi)) return refus;
     const r = objet(await demander('role', REQUETE_ROLE, { id: moi }).catch(() => null));
     const l = objet(r.User).edges;
-    const role = t(objet(objet(objet(Array.isArray(l) ? l[0] : null).node).UserRoleId).value, 18);
+    const fiche = objet(objet(Array.isArray(l) ? l[0] : null).node);
+    const role = t(objet(fiche.UserRoleId).value, 18);
     if (!ROLE.test(role)) return refus;
-    const c = objet(await demander('collegues', REQUETE_COLLEGUES, { role }).catch(() => null));
+    const monEquipe = t(objet(objet(fiche.UserRole).Name).value, 80).trim();
+    // « FRA Team 001 » → every « FRA Team <number> »; a role named otherwise: the colleagues of that role only.
+    const famille = /^(.*\D)\d+$/.exec(monEquipe);
+    const large = famille && !/[%_\\]/.test(famille[1]);
+    const c = objet(await (large ? demander('equipes', REQUETE_EQUIPES, { n: `${famille[1]}%` }) : demander('collegues', REQUETE_COLLEGUES, { role })).catch(() => null));
     const lignes = objet(c.User).edges;
     if (!Array.isArray(lignes)) return refus;
     const collegues = [];
-    for (const x of lignes.slice(0, 80)) {
+    for (const x of lignes.slice(0, 200)) {
       const n = objet(objet(x).node);
       const id = t(n.Id, 18);
       const nom = t(objet(n.Name).value, 120).replace(/\s+/g, ' ').trim();
-      if (UTILISATEUR.test(id) && nom && id.slice(0, 15) !== moi.slice(0, 15)) collegues.push({ id, nom });
+      const equipe = large ? t(objet(objet(n.UserRole).Name).value, 80).trim() : monEquipe;
+      if (large && !(equipe.startsWith(famille[1]) && /^\d+$/.test(equipe.slice(famille[1].length)))) continue;
+      if (UTILISATEUR.test(id) && nom && id.slice(0, 15) !== moi.slice(0, 15)) collegues.push({ id, nom, equipe });
     }
+    // The adviser's own team first, then the others by name.
+    const rang = (x) => (x.equipe === monEquipe ? 0 : 1);
+    collegues.sort((a, b) => rang(a) - rang(b) || a.equipe.localeCompare(b.equipe) || a.nom.localeCompare(b.nom, 'fr'));
     return { ok: true, collegues };
   }
   async function lirePipe(qui) {
@@ -1119,7 +1131,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
         i.append(el('br'), encore);
         corps.append(i);
       } else {
+        const plusieurs = new Set((b.collegues || []).map((c) => c.equipe)).size > 1;
+        let equipe = null;
         for (const c of b.collegues || []) {
+          if (plusieurs && c.equipe !== equipe) { equipe = c.equipe; corps.append(el('div', 'jour', equipe)); }
           const l = el('button', `ligne collegue${b.qui && b.qui.id === c.id ? ' nonlu' : ''}`, null, { type: 'button' });
           l.append(el('span', 'avatar', initiales(c.nom)), el('span', 'nom', c.nom, { title: c.nom }), el('span', 'apercu', b.qui && b.qui.id === c.id ? 'Ton buddy en ce moment' : 'Voir ses messages'));
           l.addEventListener('click', () => choisirBuddy({ id: c.id, nom: c.nom }));
