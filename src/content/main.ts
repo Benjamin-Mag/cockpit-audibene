@@ -26,7 +26,7 @@ if (!(prev && prev.alive() && prev.version === CONTENT_VERSION)) {
   } else if (/grandaudition\.com$/.test(host)) {
     dispose = initGrandAudition();
   } else {
-    // Cadre d'une application intégrée à Salesforce (ex. Hearo), injecté à la demande par le panneau.
+    // Cadre d'un autre domaine, injecté à la demande.
     dispose = initSalesforceFrame();
   }
   window.__cockpit = {

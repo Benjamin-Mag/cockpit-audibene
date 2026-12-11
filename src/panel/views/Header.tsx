@@ -18,6 +18,8 @@ interface Props {
   onRefresh: () => void;
   onPaste: (p: RecentPatient) => void;
   onSms: () => void;
+  /** Messages non lus, dits par le panneau Messages de la page. */
+  smsNonLus?: number;
   /** Hors de l'écran Fiche : une seule ligne (nom, téléphone, MV), pour laisser la place au travail. */
   compact: boolean;
   /** Sur une Piste, dans COSI et Anamnèse : pas de carte du tout (demande de Benjamin, 01/10), mais l'état du patient dans l'en-tête (07/10). */
@@ -34,7 +36,7 @@ const ago = (t: number) => {
   return m < 1 ? "à l'instant" : m < 60 ? `il y a ${m} min` : m < 1440 ? `il y a ${Math.round(m / 60)} h` : `il y a ${Math.round(m / 1440)} j`;
 };
 
-export function Header({ site, ctx, fiche, ficheState, recent, busy, arrierePlan, onRevenir, onMv, onRefresh, onPaste, onSms, compact, sansCarte, onReglages, reglagesOuverts, onOutlook }: Props) {
+export function Header({ site, ctx, fiche, ficheState, recent, busy, arrierePlan, onRevenir, onMv, onRefresh, onPaste, onSms, smsNonLus = 0, compact, sansCarte, onReglages, reglagesOuverts, onOutlook }: Props) {
   const page = ctx?.page ?? 'other';
   const onSf = site === 'salesforce' && !!ctx;
   const hasFiche = !!fiche && !!(fiche.prenom || fiche.nom);
@@ -80,7 +82,7 @@ export function Header({ site, ctx, fiche, ficheState, recent, busy, arrierePlan
             )}
           </div>
           {page !== 'opportunity' && <Btn kind="soft" icon="phone-off" busy={busy === 'mv'} onClick={onMv} title="Message vocal → non joignable (écrit le commentaire MV, enregistre, puis « Piste non joignable »)">MV</Btn>}
-          {page === 'opportunity' && hasFiche && <Btn kind="soft" icon="phone" title="Ouvrir les SMS (Hearo) et chercher ce patient" onClick={onSms} busy={busy === 'sms'}>SMS</Btn>}
+          <Btn kind="soft" icon="phone" class="sms" title={smsNonLus ? `Messages : ${smsNonLus} non lu${smsNonLus > 1 ? 's' : ''}` : hasFiche ? 'Ouvrir les messages de ce patient' : 'Ouvrir les messages'} onClick={onSms} busy={busy === 'sms'}>SMS{smsNonLus > 0 && <span class="sms-compte">{smsNonLus > 99 ? '99+' : smsNonLus}</span>}</Btn>
           <Btn kind="ghost" icon="refresh" title="Relire la fiche" onClick={onRefresh} busy={ficheState === 'loading'} />
         </div>
       )}
@@ -149,9 +151,7 @@ export function Header({ site, ctx, fiche, ficheState, recent, busy, arrierePlan
                 </span>
               )}
               <div class="row" style="gap:4px">
-                {page === 'opportunity' && hasFiche && (
-                  <Btn kind="soft" icon="phone" title="Ouvrir les SMS (Hearo) et chercher ce patient" onClick={onSms} busy={busy === 'sms'}>SMS</Btn>
-                )}
+                <Btn kind="soft" icon="phone" class="sms" title={smsNonLus ? `Messages : ${smsNonLus} non lu${smsNonLus > 1 ? 's' : ''}` : hasFiche ? 'Ouvrir les messages de ce patient' : 'Ouvrir les messages'} onClick={onSms} busy={busy === 'sms'}>SMS{smsNonLus > 0 && <span class="sms-compte">{smsNonLus > 99 ? '99+' : smsNonLus}</span>}</Btn>
                 <Btn kind="ghost" icon="refresh" title="Relire la fiche" onClick={onRefresh} busy={ficheState === 'loading'} />
               </div>
             </div>

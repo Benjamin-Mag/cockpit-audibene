@@ -1,5 +1,5 @@
 import { CONTENT_VERSION, PORT_NAME, type ContentRequest, type ContentResponse, type ContextPush } from '../../shared/messages';
-import { diagSms, fillAnamnese, fillSmsSearch, insertMail, openComposer, openSmsPanel, runMv, runNonJoignable, writeChatPartenaire, writeComment } from './actions';
+import { fillAnamnese, insertMail, openComposer, openSmsPanel, runMv, runNonJoignable, smsEtat, writeChatPartenaire, writeComment } from './actions';
 import { currentContext, readFiche } from './context';
 import { lirePartnerSearch } from './partnerSearch';
 
@@ -20,9 +20,9 @@ async function handle(req: ContentRequest): Promise<ContentResponse> {
     case 'writeChatPartenaire':
       return { type: 'result', result: await writeChatPartenaire(req.text) };
     case 'openSms':
-      return { type: 'result', result: await openSmsPanel() };
-    case 'diagSms':
-      return { type: 'result', result: diagSms() };
+      return { type: 'result', result: await openSmsPanel(req.nom, req.id) };
+    case 'smsEtat':
+      return { type: 'result', result: await smsEtat() };
     case 'fillAnamnese':
       return { type: 'result', result: await fillAnamnese(req.picklists, req.texts, req.multis ?? []) };
     case 'openComposer':
@@ -39,17 +39,12 @@ async function handle(req: ContentRequest): Promise<ContentResponse> {
 /** Installe les écouteurs ; renvoie la fonction qui les retire (remplacement par un build plus récent). */
 export function initSalesforce(): () => void {
   const onMessage = (msg: ContentRequest, _sender: chrome.runtime.MessageSender, sendResponse: (r: ContentResponse) => void) => {
-    // Envoyé à tous les cadres : seul celui qui contient le champ répond (sinon il
-    // prendrait la place du bon cadre, la première réponse l'emportant).
-    if (msg.type === 'fillSmsSearch') {
-      const r = fillSmsSearch(msg.text);
-      if (r) sendResponse({ type: 'result', result: r });
-      return;
-    }
     handle(msg).then(sendResponse, (e: unknown) => sendResponse({ type: 'result', result: { ok: false, msg: String(e) } }));
     return true;
   };
   chrome.runtime.onMessage.addListener(onMessage);
+  // Le panneau Messages (public/messages/) s'ouvre par le bouton SMS de Cockpit : sa pastille ronde n'a pas lieu d'être.
+  document.documentElement.setAttribute('data-widget-messages-hote', 'cockpit');
 
   // Tant qu'un panneau est connecté, on lui pousse les changements de contexte
   // (Salesforce navigue sans recharger la page). Rien ne tourne panneau fermé.

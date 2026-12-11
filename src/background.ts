@@ -1,3 +1,4 @@
+import { ecouterRetoursMessages } from './messages-retours';
 import type { BackgroundMessage } from './shared/messages';
 
 chrome.runtime.onInstalled.addListener(() => {
@@ -20,3 +21,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
     chrome.tabs.sendMessage(tab.id, { type: 'runMv', comment: (mvComment as string) || 'MV' }).catch(() => {});
   }
 });
+
+// Messages : formulaire « Un bug ? Une idée ? » du widget (en fin de fichier et import en tête : la copie de Benjamin
+// ajoute ses propres lignes après le premier import, les deux se fusionnent ainsi sans conflit).
+ecouterRetoursMessages();

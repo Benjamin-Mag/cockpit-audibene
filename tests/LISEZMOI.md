@@ -13,7 +13,7 @@ npx playwright show-report tests/rapport
 - `00-demarrage` : premier lancement, fiche affichée.
 - `10-piste` : Message vocal, relire, COSI (puces, texte libre, brouillon gardé hors Salesforce et après rechargement), Anamnèse (résumé, écrire, copier, situations, verrou genre).
 - `20-orl-partenaires` : ORL Finder (TOP 3, tri, recherche, message type, itinéraire, Doctolib bloqué, aucun nom de patient envoyé, `agenda_ids[]`), Partenaires (Doctolib, Acuitis, agenda Pro, sans lien, créneaux en double).
-- `30-opportunite` : Mails (Client / Partenaire, date, heure, SMS, retouche, verrou genre, modèles et catégories), Chat partenaire, SMS Hearo.
+- `30-opportunite` : Mails (Client / Partenaire, date, heure, SMS, retouche, verrou genre, modèles et catégories), Chat partenaire, bouton SMS (panneau Messages).
 - `40-autres` : collage Doctolib / Acuitis, sans fiche, Réglages (signature, MV, export, partage, import d'un collègue sans perte), et un passage qui **clique chaque bouton de chaque écran** sans erreur.
 - `60-glisser` : réordonner par glisser-déposer les catégories de Mails (éditeur et puces) et les textes du Chat partenaire.
 - `60-page-muette` : Salesforce figé (le script de page ne répond plus) → « Lecture impossible » et message d'erreur au lieu d'un chargement sans fin (horloge avancée, pas d'attente réelle).

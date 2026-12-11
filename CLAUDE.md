@@ -2,6 +2,8 @@
 
 Extension Chrome/Edge (Manifest V3) : un panneau latéral à côté de Salesforce pour un conseiller audibene. Elle a remplacé cinq extensions et deux sites. Propriétaire : Benjamin Magnier (conseiller, non développeur — lui parler en français, sans jargon, et viser toujours **le moins de clics possible**).
 
+> **Classique archivée le 2026-12-11** (Benjamin : « tout le monde est passé au nouveau ») : la branche `classique` reste en l'état (1.0.73), plus de report de correctifs, plus de zip classique dans les releases ni de bouton sur la page d'installation. Ce qui suit sur la classique est de l'histoire.
+>
 > **Deux dispositions depuis le 2026-10-01.** `main` porte le design **Fusion** (versions 1.1.x : barre de navigation en bas, écran Fiche, Réglages derrière la roue, édition plein écran). La branche **`classique`** garde l'ancienne disposition (onglets en haut, versions 1.0.x) : elle reste proposée aux collègues en parallèle (`cockpit-audibene-classique.zip`), et les correctifs non liés au design doivent y être reportés (cherry-pick).
 >
 > **Deux projets depuis le 2026-09-22.** Ce dépôt est la version d'équipe. Benjamin a sa copie privée **Cockpit Benjamin** (`Benjamin-Mag/cockpit-benjamin`, dossier `ProjectsCockpit Benjamin`, icône orange, versions 2.x) qui garde la page Ventes. **Depuis le 2026-10-20, Cockpit Benjamin est lui aussi en nouveau design** (v2.1.x, Ventes derrière une icône € à côté de la roue) : les corrections lui sont reportées depuis **`main`** (`git fetch upstream && git merge upstream/main` dans son dossier), plus depuis `classique`. Rien ne remonte jamais de Cockpit Benjamin vers ce dépôt.
@@ -43,9 +45,9 @@ src/content/salesforce/
   dom.ts                     traversée du shadow DOM Lightning (deepAll/deepFirst), visibleEl, waitFor, setNativeValue, labels, Enregistrer
   context.ts                 type de page (Piste/Opportunité), lecture de la fiche (nom, genre, tél, naissance, rue + code postal + ville, partenaire, adresse du partenaire)
   adresse.ts                 lireLieu (pur) : rue, code postal et ville dans le texte du champ « Adresse » de la Piste
-  actions.ts                 MV, commentaire (Remarques générales profil client), Chat Partenaire (Chatter), SMS Hearo, COSI, mail
+  actions.ts                 MV, commentaire (Remarques générales profil client), Chat Partenaire (Chatter), bouton SMS (ouvre le panneau Messages), COSI, mail
   index.ts                   écouteur de messages du cadre principal + port de contexte
-  frame.ts                   cadres secondaires (dont l'app Canvas Hearo) : ping + recherche SMS
+  frame.ts                   cadres secondaires : ping seul
   partnerSearch.ts           onglet « Partner Search » de la Piste : partenaires, pastilles, « Commentaire Partnersearch » et liens (ouvre « Détails », referme)
 src/content/doctolib.ts, acuitis.ts, grandaudition.ts, forms.ts   collage du patient dans les formulaires de RDV (Acuitis et Grand Audition : même prestataire, mêmes champs → `remplirWidgetRdv`)
 src/shared/                  messages.ts (protocole panneau ↔ page), types.ts, anamnese-catalog.ts (champs COSI), mail-html.ts
@@ -80,7 +82,7 @@ Le panneau envoie des `ContentRequest` (`src/shared/messages.ts`) via `chrome.ta
 - **Message vocal** = commentaire « MV » dans Commentaires internes + « Piste non joignable ». **Non joignable** (v1.1.20 / classique 1.0.69, demande de Benjamin du 26/10) : bouton bleu juste à gauche du MV sur une Piste, « Piste non joignable » seul, sans commentaire, en deux temps (`components/non-joignable.tsx`, requête `runNonJoignable`, test `75-non-joignable`).
 - **Dupliquer un modèle** (Mails, icône copie à côté du crayon) = partir d'un modèle existant : copie avec un nouvel identifiant, titre « … (copie) », l'original ne bouge pas (v1.1.4).
 - **Partenaires** = écran de la barre du bas sur une Piste (disposition Fusion ; onglet du sélecteur du haut dans la disposition classique) : partenaires de la Piste lus dans Partner Search, créneaux Doctolib des partenaires qui ont une page publique (test auditif, première consultation avec puis sans ordonnance), créneaux Acuitis pour les magasins Acuitis (bilan auditif et 1er rendez-vous), agenda Doctolib Pro ou autre site en bouton. Le « Commentaire Partnersearch » est lu (c'est lui qui porte les liens de RDV) mais **plus affiché** depuis la v1.0.39 : Benjamin n'en avait pas besoin à l'écran.
-- **Hearo** = utilitaire SMS de la barre du bas (app Canvas, libellé variable : Hearo / Nouveau message / Approbation en attente / **Client marqué**, vu chez des collègues le 29/10, v1.1.21). Dans la barre du bas, tous ces libellés comptent ; ailleurs dans la page, jamais « Client marqué » (c'est aussi un filtre du Kanban, « Clients marqués ce mois-ci »). Bouton introuvable : le message liste les boutons de la barre du bas. Test `76-sms-libelle`.
+- **Bouton SMS** (07/12/2026) : Hearo ne marche plus, tout son code est retiré (recherche dans le cadre Canvas, diagnostic, permission webNavigation). Le bouton SMS, présent sur toute page Salesforce, ouvre le panneau Messages (`public/messages/`) par l’événement `widget-messages:ouvrir` (nom du patient + id de la fiche) et porte le nombre de non lus (`smsEtat`, puis les annonces `nonlus` du pont). La pastille ronde du widget est masquée quand Cockpit est là (attribut `data-widget-messages-hote` posé par le content script). Panneau absent (Salesforce pas rechargé) : message « recharge Salesforce (F5) ».
 - **ORL Finder** = onglet de la Piste, et de l'Opportunité depuis la v1.1.13 / classique 1.0.63 (après Mails et Chat partenaire ; code postal lu dans le titre de l'Opportunité ; la recherche ne part qu'à l'ouverture de l'écran) : ORL proches du patient (Doctolib) avec créneau visible, tri créneau disponible → secteur 1 avant secteur 2 → créneau le plus tôt → distance (v1.0.33), « pas de téléphone = pas de ligne », TOP 3, message type audiométrie, itinéraire Google Maps. « Trier par » (pertinence / plus tôt / plus proche, mémorisé), puces cumulables et recherche par nom ou ville : tout se fait sur les résultats déjà chargés (v1.0.34).
 
 ## Disposition Fusion (main, 1.1.x)
@@ -155,3 +157,14 @@ Pages `index.html` (Installer, 4 étapes) et `utiliser.html` (Comment s'en servi
 - Avant de commencer : `git fetch && git rebase origin/main` ; petits commits ; `npx tsc --noEmit` vert.
 - Fin de tâche : `git push -u origin feature/<chantier>`, `gh pr create` (titre + ce qui change + comment tester), puis message au chef d'orchestre avec : résumé, fichiers touchés, comment tester sur Salesforce, points d'attention, questions.
 - Ne pas modifier `CLAUDE.md`, `README.md`, les workflows ni la version : proposer les changements dans le rapport.
+
+## Messages (widget du Message Center) — publié en v1.1.25 le 11/12/2026
+
+Demande de Benjamin (07/12) : intégrer Widget Messages dans Cockpit Benjamin et Cockpit Audibene (pas la classique, pas le Chrome Web Store). **Go de Benjamin le 11/12 pour les collègues** (« tu peux l'intégrer sans soucis dans celui des collègues ») : publié en 1.1.25 avec le widget 0.13.2. Cockpit Benjamin le porte déjà dans sa copie installée (construction d'essai, numéro 2.1.15 inchangé ; 2.1.16 à sa prochaine publication).
+
+- Le widget n'est pas réécrit : `public/messages/{capture,widget,pont}.js` sont des **copies exactes** de `Projects/Widget Messages/extension/` (référence : c'est là qu'on le fait évoluer, puis `node "../Widget Messages/outils/reporter.cjs"` recopie dans les Cockpit). Ne jamais les modifier ici.
+- `public/manifest.json` : trois scripts de contenu de plus, sur `https://betterhearing.lightning.force.com/*` seulement (`capture.js` dans le monde de la page au démarrage, `widget.js` dans le monde de la page, `pont.js` isolé), et deux hôtes (`script.google.com`, `script.googleusercontent.com`) pour le formulaire de retours.
+- `src/messages-retours.ts` (appelé par `background.ts`) : reçoit `{ type: 'retour' }` du pont et poste le texte dans la feuille Google des retours (même logique que `Widget Messages/extension/background.js`). Le badge de non-lus (`{ type: 'nonlus' }`) n'est pas repris : personne ne l'écoute ici.
+- Plusieurs extensions peuvent porter le widget (Widget Messages seul, Cockpit Benjamin, Cockpit Audibene, Plein Écran) : une seule copie tourne dans la page (la plus récente, `Symbol.for('widgetMessages.version')`), et un seul pont prend un retour (`stopImmediatePropagation`). Essai : `node "../Widget Messages/essai/essai-hotes.mjs" dist [autres dossiers]`.
+- `public/privacy.html` mis à jour (Messages, formulaire de retours).
+- Point resté ouvert, publié quand même sur décision de Benjamin (11/12), pas encore validé côté audibene : la lecture et l'envoi de SMS passent par le socket interne du Message Center.

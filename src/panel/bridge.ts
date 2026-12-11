@@ -142,44 +142,6 @@ export function onCommand(cb: (command: string) => Promise<void>): () => void {
   return () => chrome.runtime.onMessage.removeListener(listener);
 }
 
-// ---------------------------------------------------------------- cadres tiers (ex. Hearo, application Canvas)
-const OWN_HOSTS = /(salesforce\.com|force\.com|doctolib\.fr|acuitis\.com|grandaudition\.com)$/;
-
-export interface FrameInfo { frameId: number; url: string; host: string; own: boolean }
-
-/** Tous les cadres secondaires de l'onglet (une application intégrée peut être n'importe où). */
-export async function subFrames(tabId: number): Promise<FrameInfo[]> {
-  if (!isExtension || !chrome.webNavigation) return [];
-  const frames = (await chrome.webNavigation.getAllFrames({ tabId })) ?? [];
-  return frames
-    .filter((f) => f.frameId !== 0 && /^https:/.test(f.url))
-    .map((f) => { const host = new URL(f.url).hostname; return { frameId: f.frameId, url: f.url, host, own: OWN_HOSTS.test(host) }; });
-}
-
-/** Accès à un domaine tiers : mémorisé par le navigateur après une première confirmation. */
-export async function ensureOrigin(url: string): Promise<boolean> {
-  const origin = new URL(url).origin + '/*';
-  if (OWN_HOSTS.test(new URL(url).hostname)) return true;
-  if (await chrome.permissions.contains({ origins: [origin] })) return true;
-  try {
-    return await chrome.permissions.request({ origins: [origin] });
-  } catch {
-    return false;
-  }
-}
-
-/** Injecte le script dans un cadre précis et lui envoie une demande. */
-export async function sendToFrame(tabId: number, frameId: number, req: ContentRequest): Promise<ContentResponse | undefined> {
-  const ping = () => chrome.tabs.sendMessage(tabId, { type: 'ping' } satisfies ContentRequest, { frameId }) as Promise<ContentResponse | undefined>;
-  let alive = false;
-  try { alive = (await ping())?.type === 'pong'; } catch { /* pas encore de script */ }
-  if (!alive) {
-    await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['content.js'] });
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  return (await chrome.tabs.sendMessage(tabId, req, { frameId })) as ContentResponse | undefined;
-}
-
 // ---------------------------------------------------------------- fiches récentes
 const RECENT_KEY = 'recentPatients';
 const RECENT_MAX = 5;

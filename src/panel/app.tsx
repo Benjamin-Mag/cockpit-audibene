@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ContentRequest } from '../shared/messages';
 import type { ActionResult, Fiche, RecentPatient, SfContext } from '../shared/types';
-import { type Site, connectContext, ensureOrigin, subFrames, isExtension, loadRecent, onCommand, onRecentChanged, pushRecent, readFiche, readPartnerSearch, runAction, sendToFrame, siteOf, watchActiveTab, writeClipboard } from './bridge';
+import { type Site, connectContext, isExtension, loadRecent, onCommand, onRecentChanged, pushRecent, readFiche, readPartnerSearch, runAction, siteOf, watchActiveTab, writeClipboard } from './bridge';
 import { Btn, Icon, type IconName, Toast, type ToastMsg } from './components/ui';
 import { type AppData, defaultData } from './model';
 import { RETARD_JOURS, type StorageState, authorize, chooseFolder, dossierEcritLe, dossierSilencieux, exportLegacy, initStorage, initStorageSecours, joursSansSauvegarde, parseAny, rappelReporte, reporterRappel, save, setDossierSilencieux, useBrowserStorage } from './storage/data';
@@ -225,51 +225,33 @@ export function App() {
     const { recordId: _r, savedAt: _s, ...patient } = p;
     return act('paste', { type: 'pastePatient', data: patient, note: RDV_NOTE });
   };
-  /** Ouvre l'utilitaire SMS (Hearo) puis cherche le patient — la recherche vit souvent dans un cadre intégré, d'où le second envoi à tous les cadres. */
+  /** Ouvre le panneau Messages dans la page, sur la conversation du patient de la fiche quand il y en a une. */
   const openSms = async () => {
-    if (tabId == null || !ficheName) return;
+    if (tabId == null) return;
     setBusy('sms');
     try {
-      // Hearo est une application Canvas : son cadre a son propre domaine, découvert ici.
-      // L'accès est demandé au navigateur pendant le clic (une seule fois, puis mémorisé).
-      let frames = await subFrames(tabId);
-      for (const f of frames) if (!f.own && !/twilio\.com$/.test(f.host)) await ensureOrigin(f.url);
-
-      const opened = await runAction(tabId, { type: 'openSms' });
-      if (!opened.ok) { showToast(opened.msg, 'err'); return; }
-
-      let filled: ActionResult | null = null;
-      for (let attempt = 0; attempt < 6 && !filled?.ok; attempt++) {
-        await new Promise((r) => setTimeout(r, attempt === 0 ? 600 : 800));
-        frames = await subFrames(tabId);
-        for (const f of frames) {
-          if (/twilio\.com$/.test(f.host)) continue;
-          if (!(await ensureOrigin(f.url))) continue;
-          try {
-            const r = await sendToFrame(tabId, f.frameId, { type: 'fillSmsSearch', text: ficheName });
-            if (r?.type === 'result' && r.result.ok) { filled = r.result; break; }
-          } catch { /* cadre pas prêt */ }
-        }
-        if (!filled?.ok) {
-          // Le champ peut aussi être dans la page principale.
-          try {
-            const r = (await chrome.tabs.sendMessage(tabId, { type: 'fillSmsSearch', text: ficheName } satisfies ContentRequest, { frameId: 0 })) as { type: 'result'; result: ActionResult } | undefined;
-            if (r?.result.ok) filled = r.result;
-          } catch { /* rien */ }
-        }
-      }
-      if (filled?.ok) showToast(filled.msg, 'ok');
-      else {
-        const diag = await runAction(tabId, { type: 'diagSms' });
-        const list = frames.map((f) => `  - cadre ${f.frameId}: ${f.host}${f.url.length > f.host.length + 9 ? new URL(f.url).pathname.slice(0, 40) : ''}`).join('\n');
-        const perms = chrome.runtime.getManifest().permissions?.join(', ') ?? '';
-        await writeClipboard(`Diagnostic SMS Cockpit v${VERSION}\n${diag.msg}\npermissions du manifest chargé: ${perms}\ncadres (webNavigation, ${chrome.webNavigation ? 'ok' : 'API absente'}):\n${list || '  aucun'}`);
-        showToast(frames.length ? `Recherche introuvable dans ${frames.map((f) => f.host).join(', ')} — diagnostic copié, colle-le à Claude` : 'Aucun cadre détecté — diagnostic copié, colle-le à Claude', 'err');
-      }
+      const r = await runAction(tabId, { type: 'openSms', nom: ficheName, id: ctx?.recordId ?? '' });
+      if (!r.ok) showToast(r.msg, 'err');
+    } catch (e) {
+      showToast((e as Error).message ?? String(e), 'err');
     } finally {
       setBusy(null);
     }
   };
+  // Non lus du panneau Messages, sur le bouton SMS : demandés à la page, puis tenus à jour par ce qu'elle annonce.
+  const [smsNonLus, setSmsNonLus] = useState(0);
+  useEffect(() => {
+    setSmsNonLus(0);
+    if (tabId == null || site !== 'salesforce') return;
+    let vivant = true;
+    runAction(tabId, { type: 'smsEtat' }).then((r) => { if (vivant && r.ok) setSmsNonLus(Number(r.msg) || 0); }, () => {});
+    if (!isExtension) return () => { vivant = false; };
+    const ecoute = (m: { type?: unknown; n?: unknown } | undefined, sender: chrome.runtime.MessageSender) => {
+      if (m?.type === 'nonlus' && sender.tab?.id === tabId && Number.isInteger(m.n)) setSmsNonLus(m.n as number);
+    };
+    chrome.runtime.onMessage.addListener(ecoute);
+    return () => { vivant = false; chrome.runtime.onMessage.removeListener(ecoute); };
+  }, [tabId, site, ctx?.url]);
   const insertMail = (subject: string, body: string, audience: 'patient' | 'partenaire') => act('mail', { type: 'insertMail', subject, html: buildMailHtml(body, data?.reglages.emailFooter ?? ''), recipient: audience === 'partenaire' ? 'Partenaire' : 'Client' });
   const ficheName = fiche ? [fiche.prenom, fiche.nom].filter(Boolean).join(' ') : '';
   const rechercherOutlook = async () => {
@@ -376,7 +358,7 @@ export function App() {
 
   return (
     <>
-      <Header site={site} ctx={ctx} fiche={fiche} ficheState={ficheState} recent={recent} busy={busy} arrierePlan={arrierePlan} onRevenir={() => void revenirSurSalesforce()} onMv={runMv} onPaste={pastePatient} onSms={openSms} onRefresh={() => setFicheTick((n) => n + 1)}
+      <Header site={site} ctx={ctx} fiche={fiche} ficheState={ficheState} recent={recent} busy={busy} arrierePlan={arrierePlan} onRevenir={() => void revenirSurSalesforce()} onMv={runMv} onPaste={pastePatient} onSms={openSms} smsNonLus={smsNonLus} onRefresh={() => setFicheTick((n) => n + 1)}
         compact={activeTab !== 'fiche' && site === 'salesforce'} sansCarte={page === 'lead' && (activeTab === 'anamnese' || activeTab === 'commentaire')} onReglages={() => (activeTab === 'reglages' ? setTabState((ecranGarde(recordKey) as TabId | null) ?? 'fiche') : setTab('reglages'))} reglagesOuverts={activeTab === 'reglages'}
         onOutlook={() => void rechercherOutlook()} />
       {storage.sync === 'paused' && !silence && aCopier && (

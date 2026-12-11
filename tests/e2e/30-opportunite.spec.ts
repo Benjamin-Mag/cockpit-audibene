@@ -188,9 +188,9 @@ test.describe('Opportunité', () => {
     await toast(page, 'Texte « RDV pris » supprimé');
   });
 
-  test('SMS Hearo : cherche le patient', async ({ page }) => {
+  test('SMS : ouvre le panneau Messages sur le patient', async ({ page }) => {
     const p = await opp(page);
-    await page.getByRole('button', { name: /SMS|Hearo/ }).first().click();
+    await page.getByRole('button', { name: /^SMS/ }).first().click();
     await expect.poll(async () => (await p.journal()).filter((j) => j.api === 'page').map((j) => j.type)).toContain('openSms');
   });
 });

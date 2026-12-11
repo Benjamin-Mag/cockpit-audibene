@@ -118,7 +118,7 @@ test.describe('Design fusion', () => {
     await expect(page.locator('.etape')).toHaveCount(0);
   });
 
-  test('SMS Hearo porte son nom et reste à portée depuis Mails et Chat', async ({ page }) => {
+  test('SMS porte son nom et reste à portée depuis Mails et Chat', async ({ page }) => {
     const p = await ouvrir(page, { onglet: ONGLET.opportunite });
     await expect(page.getByRole('button', { name: /^SMS$/ })).toBeVisible();
     await aller(page, 'Mails');
