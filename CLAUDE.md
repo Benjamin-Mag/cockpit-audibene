@@ -2,6 +2,8 @@
 
 Extension Chrome/Edge (Manifest V3) : un panneau latéral à côté de Salesforce pour un conseiller audibene. Elle a remplacé cinq extensions et deux sites. Propriétaire : Benjamin Magnier (conseiller, non développeur — lui parler en français, sans jargon, et viser toujours **le moins de clics possible**).
 
+> **Classique archivée le 2026-12-11** (Benjamin : « tout le monde est passé au nouveau ») : la branche `classique` reste en l'état (1.0.73), plus de report de correctifs, plus de zip classique dans les releases ni de bouton sur la page d'installation. Ce qui suit sur la classique est de l'histoire.
+>
 > **Deux dispositions depuis le 2026-10-01.** `main` porte le design **Fusion** (versions 1.1.x : barre de navigation en bas, écran Fiche, Réglages derrière la roue, édition plein écran). La branche **`classique`** garde l'ancienne disposition (onglets en haut, versions 1.0.x) : elle reste proposée aux collègues en parallèle (`cockpit-audibene-classique.zip`), et les correctifs non liés au design doivent y être reportés (cherry-pick).
 >
 > **Deux projets depuis le 2026-09-22.** Ce dépôt est la version d'équipe. Benjamin a sa copie privée **Cockpit Benjamin** (`Benjamin-Mag/cockpit-benjamin`, dossier `ProjectsCockpit Benjamin`, icône orange, versions 2.x) qui garde la page Ventes. **Depuis le 2026-10-20, Cockpit Benjamin est lui aussi en nouveau design** (v2.1.x, Ventes derrière une icône € à côté de la roue) : les corrections lui sont reportées depuis **`main`** (`git fetch upstream && git merge upstream/main` dans son dossier), plus depuis `classique`. Rien ne remonte jamais de Cockpit Benjamin vers ce dépôt.
@@ -156,13 +158,13 @@ Pages `index.html` (Installer, 4 étapes) et `utiliser.html` (Comment s'en servi
 - Fin de tâche : `git push -u origin feature/<chantier>`, `gh pr create` (titre + ce qui change + comment tester), puis message au chef d'orchestre avec : résumé, fichiers touchés, comment tester sur Salesforce, points d'attention, questions.
 - Ne pas modifier `CLAUDE.md`, `README.md`, les workflows ni la version : proposer les changements dans le rapport.
 
-## Messages (widget du Message Center) — branche `feat/messages`, 07/12/2026, PAS ENCORE PUBLIÉ
+## Messages (widget du Message Center) — publié en v1.1.25 le 11/12/2026
 
-Demande de Benjamin (07/12) : intégrer Widget Messages dans Cockpit Benjamin et Cockpit Audibene (pas la classique, pas le Chrome Web Store). Rien n'est poussé ni publié sans son go : la branche est locale, les copies de `Extensions installees` sont des constructions d'essai (numéro de version inchangé ; à la publication : 1.1.25 / 2.1.16).
+Demande de Benjamin (07/12) : intégrer Widget Messages dans Cockpit Benjamin et Cockpit Audibene (pas la classique, pas le Chrome Web Store). **Go de Benjamin le 11/12 pour les collègues** (« tu peux l'intégrer sans soucis dans celui des collègues ») : publié en 1.1.25 avec le widget 0.13.2. Cockpit Benjamin le porte déjà dans sa copie installée (construction d'essai, numéro 2.1.15 inchangé ; 2.1.16 à sa prochaine publication).
 
 - Le widget n'est pas réécrit : `public/messages/{capture,widget,pont}.js` sont des **copies exactes** de `Projects/Widget Messages/extension/` (référence : c'est là qu'on le fait évoluer, puis `node "../Widget Messages/outils/reporter.cjs"` recopie dans les Cockpit). Ne jamais les modifier ici.
 - `public/manifest.json` : trois scripts de contenu de plus, sur `https://betterhearing.lightning.force.com/*` seulement (`capture.js` dans le monde de la page au démarrage, `widget.js` dans le monde de la page, `pont.js` isolé), et deux hôtes (`script.google.com`, `script.googleusercontent.com`) pour le formulaire de retours.
 - `src/messages-retours.ts` (appelé par `background.ts`) : reçoit `{ type: 'retour' }` du pont et poste le texte dans la feuille Google des retours (même logique que `Widget Messages/extension/background.js`). Le badge de non-lus (`{ type: 'nonlus' }`) n'est pas repris : personne ne l'écoute ici.
 - Plusieurs extensions peuvent porter le widget (Widget Messages seul, Cockpit Benjamin, Cockpit Audibene, Plein Écran) : une seule copie tourne dans la page (la plus récente, `Symbol.for('widgetMessages.version')`), et un seul pont prend un retour (`stopImmediatePropagation`). Essai : `node "../Widget Messages/essai/essai-hotes.mjs" dist [autres dossiers]`.
 - `public/privacy.html` mis à jour (Messages, formulaire de retours).
-- À faire valider côté audibene avant publication aux collègues : la lecture et l'envoi de SMS passent par le socket interne du Message Center.
+- Point resté ouvert, publié quand même sur décision de Benjamin (11/12), pas encore validé côté audibene : la lecture et l'envoi de SMS passent par le socket interne du Message Center.
