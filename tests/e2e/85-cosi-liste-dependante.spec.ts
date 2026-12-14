@@ -9,7 +9,7 @@ import { type Page, expect, test } from '@playwright/test';
 
 const CHAMP = "Type d'appareil préféré";
 
-interface Options { prix?: string[]; reco?: string[]; dejaPose?: boolean; sansLien?: boolean }
+interface Options { prix?: string[]; reco?: string[]; dejaPose?: boolean; sansLien?: boolean; aPlat?: boolean }
 
 async function fausseFiche(page: Page, o: Options = {}) {
   await page.goto('/content/salesforce/liste-dependante.ts');
@@ -31,7 +31,7 @@ async function fausseFiche(page: Page, o: Options = {}) {
       const hote = document.createElement('lightning-combobox');
       hote.style.display = 'block';
       parent.appendChild(hote);
-      const sr = hote.attachShadow({ mode: 'open' });
+      const sr: ShadowRoot | HTMLElement = o.aPlat ? hote : hote.attachShadow({ mode: 'open' });
       const id = 'combobox-button-' + (++n);
       const dessiner = () => {
         sr.innerHTML = '<label for="' + id + '">' + libelle + '</label><button id="' + id + '" role="combobox" type="button" data-value="' + valeur() + '"' + (grise() ? ' disabled' : '') + '>' + valeur() + '</button><div class="options"></div>';
@@ -57,13 +57,13 @@ async function fausseFiche(page: Page, o: Options = {}) {
     const item = document.createElement('records-form-picklist');
     item.style.display = 'block';
     document.body.append(item);
-    const srItem = item.attachShadow({ mode: 'open' });
+    const srItem: ShadowRoot | HTMLElement = o.aPlat ? item : item.attachShadow({ mode: 'open' });
     const redessinerFiche = liste(srItem, CHAMP, champs[2].options, () => w.__fiche[CHAMP], () => true, () => undefined);
     // Un second champ dépendant sur la page, avec son propre lien : il faut prendre le bon.
     const autre = document.createElement('records-form-picklist');
     autre.style.display = 'block';
     document.body.append(autre);
-    const srAutre = autre.attachShadow({ mode: 'open' });
+    const srAutre: ShadowRoot | HTMLElement = o.aPlat ? autre : autre.attachShadow({ mode: 'open' });
     liste(srAutre, 'Situation très importante 1', ['Télévision'], () => VIDE, () => false, () => undefined);
     const lienAutre = document.createElement('a');
     lienAutre.textContent = 'Afficher toutes les dépendances';
@@ -150,6 +150,21 @@ test.describe('COSI : liste dépendante « Type d\'appareil préféré »', () =
     const r = await remplir(page, 'RIC');
     expect(r.ok).toBe(false);
     expect(r.msg).toContain('est grisé');
+    expect(r.journal).toEqual([]);
+  });
+
+  test('page à plat, comme une extension voit la vraie Lightning (shadow roots synthétiques) : même résultat, le bon lien', async ({ page }) => {
+    await fausseFiche(page, { aPlat: true });
+    const r = await remplir(page, 'RIC');
+    expect(r.ok, r.msg).toBe(true);
+    expect(r.fiche[CHAMP]).toBe('RIC');
+    expect(r.journal).toEqual(['fenêtre ouverte', 'Fourchette de prix discutée = Aucun', 'Recommandations en matière d’appareils = Aucun', CHAMP + ' = RIC', 'appliqué']);
+  });
+
+  test('page à plat, grisée et sans lien : le lien d’un autre champ n’est jamais cliqué', async ({ page }) => {
+    await fausseFiche(page, { aPlat: true, sansLien: true });
+    const r = await remplir(page, 'RIC');
+    expect(r.ok).toBe(false);
     expect(r.journal).toEqual([]);
   });
 });

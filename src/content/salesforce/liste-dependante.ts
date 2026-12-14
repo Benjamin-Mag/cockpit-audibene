@@ -7,7 +7,7 @@
  * conseiller, la fenêtre est annulée et l'étape dit quel champ régler. N'enregistre pas la fiche.
  */
 import type { StepResult } from '../../shared/types';
-import { deepAll, isRendered, sleep, textOf, visibleEl, waitFor } from './dom';
+import { climbUp, deepAll, isRendered, shadowRootOf, sleep, textOf, visibleEl, waitFor } from './dom';
 
 const LIEN = /afficher toutes les d[ée]pendances/i;
 const TITRE = /modifier les d[ée]pendances/i;
@@ -18,19 +18,26 @@ const vide = (s: string | null | undefined) => !s || /^-+\s*aucun\s*-+$/i.test(s
 
 interface Liste { libelle: string; bouton: HTMLButtonElement }
 
+/** Requête sous un élément, son propre shadow root compris (deepAll ne regarde que ses descendants). */
+function sous<T extends Element = Element>(hote: Element, sel: string): T[] {
+  const sr = shadowRootOf(hote);
+  return [...deepAll<T>(sel, hote), ...(sr ? deepAll<T>(sel, sr) : [])];
+}
+
 /**
- * Le lien « Afficher toutes les dépendances » d'un champ : cherché dans la racine du libellé, puis dans chaque shadow
- * root qui l'entoure, jamais au-delà du champ lui-même (une racine plus large contient les liens des autres champs).
+ * Le lien « Afficher toutes les dépendances » d'un champ : cherché autour du libellé, un ancêtre à la fois, jamais
+ * au-delà du champ lui-même (un ancêtre plus large contient les liens des autres champs dépendants). Vue d'une
+ * extension, la page Lightning est à plat (ses shadow roots sont synthétiques) : la remontée passe par les parents,
+ * et par les hôtes là où un vrai shadow root existe.
  */
 function lienDependances(label: Element): HTMLElement | null {
-  let racine: Node | null = label.getRootNode();
-  for (let niveau = 0; niveau < 8 && racine; niveau++) {
-    // Une racine qui contient une autre liste est plus large que ce champ : son lien peut être celui de l'autre.
-    if (deepAll('[role="combobox"]', racine as ParentNode).filter(isRendered).length > 1) return null;
-    const liens = deepAll<HTMLElement>('a, button', racine as ParentNode).filter((e) => LIEN.test(textOf(e)) && isRendered(e));
+  let a: Element | null = climbUp(label);
+  for (let niveau = 0; niveau < 14 && a; niveau++) {
+    // Un ancêtre qui contient une autre liste est plus large que ce champ : son lien peut être celui de l'autre.
+    if (sous(a, '[role="combobox"]').filter(isRendered).length > 1) return null;
+    const liens = sous<HTMLElement>(a, 'a, button').filter((e) => LIEN.test(textOf(e)) && isRendered(e));
     if (liens.length) return liens.length === 1 ? liens[0] : null;
-    const hote: Element | undefined = (racine as ShadowRoot).host;
-    racine = hote ? hote.getRootNode() : null;
+    a = climbUp(a);
   }
   return null;
 }
@@ -42,7 +49,7 @@ function listes(dlg: Element): Liste[] {
   const out: Liste[] = [];
   for (const label of deepAll<HTMLLabelElement>('label', dlg).filter(isRendered)) {
     const id = label.getAttribute('for');
-    const bouton = id ? (label.getRootNode() as ParentNode).querySelector<HTMLButtonElement>('#' + CSS.escape(id)) : null;
+    const bouton = id ? (label.getRootNode() as ParentNode).querySelector<HTMLButtonElement>('#' + CSS.escape(id)) ?? deepAll<HTMLButtonElement>('#' + CSS.escape(id), dlg)[0] ?? null : null;
     if (bouton && bouton.getAttribute('role') === 'combobox') out.push({ libelle: textOf(label).replace(/^\*/, '').trim(), bouton });
   }
   return out;
@@ -76,6 +83,8 @@ export async function choisirParDependances(label: Element, labelText: string, v
   if (!dlg) return { ok: false, msg: `${labelText} : la fenêtre « Modifier les dépendances » ne s’est pas ouverte` };
 
   const cible = norm(labelText);
+  // La fenêtre apparaît avant ses listes : on les attend.
+  await waitFor(() => listes(dlg).some((l) => norm(l.libelle) === cible), 4000);
   const faits: string[] = [];
   // Lightning redessine la fenêtre après chaque choix : les listes sont relues à chaque pas.
   for (let pas = 0; pas < 6; pas++) {
