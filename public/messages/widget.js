@@ -9,7 +9,7 @@
   if (window.top !== window) return;
   // A newer copy takes the place of the one already in the page (extension reloaded without reloading Salesforce).
   // Shown in the panel, to tell which copy runs in the page; kept equal to the manifest (checked by the trial).
-  const VERSION = '0.15.1';
+  const VERSION = '2.2.1';
   const INSTANCE = Symbol.for('widgetMessages.instance');
   const EN_PAGE = Symbol.for('widgetMessages.version');
   const BASCULE = 'widget-messages:bascule';
@@ -120,7 +120,8 @@
           const p = await historique(conv.gid, 1, 0, 3000);
           if (!p) continue;
           conv.repondu = true;
-          conv.dernier = (Array.isArray(p.messages) ? p.messages : []).slice(0, 1).map(message)[0] || null;
+          // The most recent of what came back, whatever order the service gave it in.
+          conv.dernier = (Array.isArray(p.messages) ? p.messages : []).slice(0, 40).map(message).filter(Boolean).sort((a, b) => b.t - a.t)[0] || null;
         }
       };
       await Promise.all(Array.from({ length: 8 }, ouvrier));
@@ -148,7 +149,27 @@
       vus.add(gid);
       conversations.push({ gid, nom: t(c.name, 120).replace(/\s+/g, ' ').trim() || 'Sans nom', civilite: t(c.salutation, 20), nonLu: false, oppId: opps.get(gid) || '', dernier: null, repondu: false });
     }
-    await derniers(socket, conversations);
+    // The Message Center's list does not hold every customer of the Kanban (about 99 lines for 420 cards): the
+    // adviser's own open opportunities are added, as buddy mode reads a colleague's, and kept when they have a message.
+    // Salesforce silent: the Message Center's lines only, as before.
+    const ajoutes = [];
+    let moi = '';
+    try { moi = t(window.$A.get('$SObjectType.CurrentUser.Id'), 18); } catch { /* not Lightning */ }
+    if (UTILISATEUR.test(moi)) {
+      const r = objet(await demander('pipe', REQUETE_PIPE, { qui: moi }).catch(() => null));
+      const lignes = objet(r.Opportunity).edges;
+      for (const x of Array.isArray(lignes) ? lignes.slice(0, 600) : []) {
+        const n = objet(objet(x).node);
+        const a = objet(n.Account);
+        const gid = t(objet(a.GID__c).value, 80);
+        const id = t(n.Id, 18);
+        if (!GID.test(gid) || !OPP.test(id) || vus.has(gid)) continue;
+        vus.add(gid);
+        ajoutes.push({ gid, nom: t(objet(a.Name).value, 120).replace(/\s+/g, ' ').trim() || 'Sans nom', civilite: t(objet(a.Salutation).value, 20), nonLu: false, oppId: opps.get(gid) || id, dernier: null, repondu: false });
+      }
+    }
+    await derniers(socket, [...conversations, ...ajoutes]);
+    conversations.push(...ajoutes.filter((c) => c.dernier));
     conversations.sort((a, b) => (!a.dernier || !b.dernier ? (a.dernier ? -1 : b.dernier ? 1 : a.nom.localeCompare(b.nom, 'fr')) : b.dernier.t - a.dernier.t));
     return { ok: true, conversations };
   }
@@ -427,9 +448,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 @keyframes glisse { to { background-position: -200% 0; } }
 .jour { margin: 10px 0 4px; text-align: center; font-size: 11.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--gris); }
 .bulle { max-width: 82%; padding: 8px 12px 5px; border-radius: 15px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; animation: entre 420ms var(--ease) both; }
-.bulle.recu { align-self: flex-start; background: #fff; border: 1px solid var(--bord); border-bottom-left-radius: 5px; }
+.bulle.recu { align-self: flex-start; background: #e7f0fa; border: 1px solid #c3d8ee; border-left: 3px solid #7fa6d6; border-bottom-left-radius: 5px; }
 .bulle.envoye { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 5px; }
 .bulle span { display: block; margin-top: 2px; font-size: 11.5px; opacity: 0.8; text-align: right; }
+.bulle.recu.wa { background: #effaf1; border-color: #bfe3c6; border-left-color: #4fbf6a; }
+.bulle.envoye.wa { background: #d9fdd3; color: var(--texte); border: 1px solid #b4e3ab; }
+.bulle.wa span b { font-weight: 600; color: #1a7f43; }
+.ligne.wa .avatar { box-shadow: 0 0 0 2px #fff, 0 0 0 4px #4fbf6a; }
+.pied.wa .envoyer, .sous .canal button.wa[aria-pressed="true"] { background: #1a7f43; }
+.pied.wa .envoyer:hover { background: #156a38; }
+.pied.wa .saisie { border-color: #4fbf6a; }
 .pied { padding: 8px 14px; border-top: 1px solid var(--bord); font-size: 12px; color: var(--gris); }
 .pied button { padding: 6px 14px; border: 0; border-radius: 10px; background: var(--doux); color: var(--accent-fort); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; }
 .corps.formulaire { display: flex; flex-direction: column; gap: 12px; padding: 14px; }
@@ -451,6 +479,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .mod-nouveau { align-self: flex-start; padding: 5px 10px; border: 1px dashed #688dae; border-radius: 9px; background: none; color: var(--accent-fort); font: inherit; font-size: 12.5px; cursor: pointer; }
 .mod-nom, .mod-texte { padding: 7px 10px; border: 1px solid #688dae; border-radius: 9px; font: inherit; font-size: 13px; line-height: 1.4; color: var(--texte); background: #fff; }
 .mod-texte { min-height: 70px; resize: none; }
+.mod-vars { display: flex; flex-wrap: wrap; gap: 5px; }
+.mod-vars .titre { flex-basis: 100%; font-size: 11.5px; color: var(--gris); }
+.mod-var { padding: 3px 8px; border: 1px solid var(--bord); border-radius: 999px; background: #fff; color: var(--accent-fort); font: inherit; font-size: 11.5px; cursor: pointer; transition: border-color 320ms var(--ease), background 320ms var(--ease); }
+.mod-var:hover { border-color: #688dae; background: #f3f7fb; }
+.mod-choisir:disabled { opacity: 0.6; cursor: progress; }
 .mod-actions { display: flex; align-items: center; gap: 8px; }
 .mod-actions .aide { flex: 1; font-size: 11.5px; line-height: 1.35; }
 .sous .gauche { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -579,7 +612,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   // Buddy mode: the colleague stood in for (kept on this computer, so the second mark comes back after a reload), the
   // colleague's conversations, and what was marked as read from here.
   // The adviser's own templates: a name and a text, written here and kept in this browser only. Nothing is read from
-  // the templates of the Message Center. "{nom}" in a text becomes the customer's name when the template is used.
+  // the templates of the Message Center. "{{prénom}}" and "{{nom}}" in a text are filled from the customer's account when the template is used.
   const CLE_MODELES = 'widgetMessages.modeles';
   const MAX_MODELES = 30;
   const lireModeles = () => {
@@ -591,11 +624,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   let modeles = lireModeles();
   const garderModeles = () => { try { localStorage.setItem(CLE_MODELES, JSON.stringify(modeles)); return true; } catch { return false; } };
   // The tray of templates under a conversation: open or not, the template being written, the one about to be deleted.
-  const mod = { ouvert: false, creation: null, aSupprimer: null, erreur: '' };
+  const mod = { ouvert: false, creation: null, aSupprimer: null, erreur: '', lecture: null };
   // Sending by WhatsApp is written but switched off: the frame of a WhatsApp message has never been observed on the
   // real service (no WhatsApp template exists for the French team). Until it has been, every reply leaves as an SMS.
   const ENVOI_WHATSAPP = false;
   const canaux = new Map();
+  const estWa = (canal) => /^whatsapp$/i.test(canal || '');
   const dernierCanal = (gid) => { const f = etat.fils.get(gid); const m = f && f.messages[f.messages.length - 1]; return m && /^whatsapp$/i.test(m.canal) ? 'WHATSAPP' : 'SMS'; };
   const aWhatsApp = (gid) => { const f = etat.fils.get(gid); return !!f && f.messages.some((m) => /^whatsapp$/i.test(m.canal)); };
   const canalEnvoi = (gid) => (ENVOI_WHATSAPP && aWhatsApp(gid) ? canaux.get(gid) || dernierCanal(gid) : 'SMS');
@@ -625,10 +659,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     const socket = canal();
     const conv = duBuddy(gid);
     if (!socket || !conv) return;
-    const p = await avecCanal(socket, (historique) => historique(gid, 1, 0, 4000)).catch(() => null);
-    const m = p ? (Array.isArray(p.messages) ? p.messages : []).slice(0, 1).map(message)[0] : null;
+    // Told of a new message: an answer that brings nothing newer may be the one of an earlier question, asked again once.
+    const lire = async () => { const p = await avecCanal(socket, (historique) => historique(gid, 3, 0, 4000)).catch(() => null); return p ? (Array.isArray(p.messages) ? p.messages : []).slice(0, 40).map(message).filter(Boolean).sort((a, b) => b.t - a.t)[0] || null : null; };
+    let m = await lire();
+    if (!m || (conv.dernier && m.t <= conv.dernier.t)) { await pause(1500); m = await lire(); }
     if (!m || !buddy.liste || !buddy.liste.includes(conv)) return;
-    conv.dernier = m;
+    if (!conv.dernier || m.t >= conv.dernier.t) conv.dernier = m;
     etat.fils.delete(gid);
     buddy.liste = [conv, ...buddy.liste.filter((c) => c !== conv)];
     if (etat.ouvert && buddy.vue && !etat.conv) dessiner();
@@ -724,13 +760,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   // "New" is what the round mark counts: messages that arrived and were not opened here, or a customer the page
   // marked as unread when the list was read and that was not opened here since.
   const estNeuf = (c) => nouveaux(c.gid) > 0;
+  const parDate = (a, b) => (a.dernier && b.dernier ? b.dernier.t - a.dernier.t : a.dernier ? -1 : b.dernier ? 1 : a.nom.localeCompare(b.nom, 'fr'));
   const passe = (c) => {
     if (etat.filtre === 'nonlus' && !estNeuf(c)) return false;
     const q = plat(etat.recherche.trim());
     return !q || plat(`${c.nom} ${c.dernier ? c.dernier.texte : ''}`).includes(q);
   };
   // The filter says how many new messages, as the round mark does; "Tous" says how many customers.
-  const compte = (f) => (f === 'nonlus' ? (etat.liste || []).reduce((n, c) => n + nouveaux(c.gid), 0) : (etat.liste || []).length);
+  const compte = (f) => (f === 'nonlus' ? [...(etat.liste || []), ...horsDeLaListe()].reduce((n, c) => n + nouveaux(c.gid), 0) : (etat.liste || []).length + horsDeLaListe().length);
 
   // Messages waiting, as on a phone. The service tells the page at once when a customer has something unread (and
   // sends the message itself for the conversations the Message Center has open): each notice makes the widget count,
@@ -787,8 +824,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     let n = 0;
     const connus = new Set();
     const allumees = cartesNonLues();
-    for (const e of clients()) {
-      const gid = t(objet(e.customer).gid, 80);
+    const gids = [...clients().map((e) => t(objet(e.customer).gid, 80)), ...(etat.liste || []).map((c) => c.gid)];
+    for (const gid of gids) {
       if (!gid || connus.has(gid)) continue;
       connus.add(gid);
       const marque = allumees.has(gid) || signales.has(gid);
@@ -797,6 +834,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
       else if (!marque && marques.delete(gid)) lu(gid);
       n += nouveaux(gid);
     }
+    for (const g of horsEcrits.keys()) if (!connus.has(g)) n += neufs.get(g) || 0;
     return n;
   }
   // Read here is read everywhere: the service is told as the Message Center tells it, and it then tells every page
@@ -903,6 +941,47 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     if (!suiviParLaPage(c.gid)) void rafraichirFil(c.gid);
   }
 
+  // A customer who writes without a line in the Message Center's list (that list does not hold every customer of the
+  // Kanban, nor any customer outside it) had no line in the widget's list either: once read, it vanished. Kept in
+  // memory only (30 at most), until the page is reloaded: nothing is written to storage (what 2.1.2 kept is erased).
+  // Their name is read from Salesforce.
+  const HORS_MAX = 30;
+  const horsEcrits = new Map();
+  try { localStorage.removeItem('widgetMessages.horsKanban'); } catch { /* nothing to erase */ }
+  const REQUETE_HORS = 'query hors($gid: String) { uiapi { query { Account(where: { GID__c: { eq: $gid } }, first: 1) { edges { node { Id Name { value } Salutation { value } GID__c { value } } } } } } }';
+  const horsEnCours = new Set();
+  async function chargerHors(gid) {
+    if (horsEnCours.has(gid)) return;
+    horsEnCours.add(gid);
+    try {
+      let c = etat.autres.get(gid);
+      if (!c) {
+        const rep = objet(await aura('c.aura://RecordUiController.executeGraphQL', { queryInput: { operationName: 'hors', query: REQUETE_HORS, variables: { gid } } }));
+        const lignes = objet(objet(objet(objet(rep.data).uiapi).query).Account).edges;
+        const n = objet(objet(Array.isArray(lignes) ? lignes[0] : null).node);
+        const id = t(n.Id, 18);
+        if (t(objet(n.GID__c).value, 80) !== gid) return;
+        c = { gid, nom: t(objet(n.Name).value, 120).replace(/\s+/g, ' ').trim() || 'Sans nom', civilite: t(objet(n.Salutation).value, 20), nonLu: false, oppId: COMPTE.test(id) ? id : '', dernier: null, repondu: false, hors: !auKanban(gid) };
+        if (!etat.autres.has(gid)) etat.autres.set(gid, c); else c = etat.autres.get(gid);
+      }
+      c.hors = !auKanban(gid);
+      // Not while another reading is under way on the socket (their answers would be mixed up).
+      for (let i = 0; i < 40 && (etat.lecture || etat.filLecture || buddy.lecture); i += 1) await new Promise((r) => setTimeout(r, 500));
+      const socket = canal();
+      if (socket && !etat.lecture) await derniers(socket, [c]).catch(() => null);
+      if (etat.ouvert && !etat.conv) dessiner();
+    } finally { horsEnCours.delete(gid); }
+  }
+  function ecritHors(gid) {
+    if (!GID.test(gid) || suiviParLaPage(gid)) return;
+    horsEcrits.set(gid, Date.now());
+    for (const [g] of [...horsEcrits].sort((a, b) => b[1] - a[1]).slice(HORS_MAX)) horsEcrits.delete(g);
+    void chargerHors(gid);
+  }
+  // The ones of the list: still outside the Kanban, name known.
+  const horsDeLaListe = () => [...horsEcrits.keys()].filter((g) => !suiviParLaPage(g) && !(etat.liste || []).some((c) => c.gid === g)).map((g) => etat.autres.get(g)).filter(Boolean);
+  const horsAcharger = () => { for (const g of horsEcrits.keys()) if (!suiviParLaPage(g)) void chargerHors(g); };
+
   function surArrivee(e) {
     if (typeof e.data !== 'string' || e.data.length > 500000) return;
     const message = e.data.startsWith('{"event":"new_message"');
@@ -913,13 +992,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     if (su) { aDire.delete(t(p.customerGid, 80)); return; }
     if (message) {
       const m = objet(p.message);
-      if (m.direction === 'INBOUND') { signales.add(t(m.customerGid, 80)); recompter(t(m.customerGid, 80)); }
+      if (m.direction === 'INBOUND') { signales.add(t(m.customerGid, 80)); recompter(t(m.customerGid, 80)); ecritHors(t(m.customerGid, 80)); }
       return;
     }
     for (const v of (Array.isArray(p.results) ? p.results : []).slice(0, 500)) {
       const gid = t(objet(v).accountGid, 80);
       if (!GID.test(gid)) continue;
-      if (v.hasUnread === true) { signales.add(gid); vuCartes.quand = 0; if (!(etat.ouvert && etat.conv === gid && p.snapshot === true)) recompter(gid); }
+      if (v.hasUnread === true) { signales.add(gid); ecritHors(gid); vuCartes.quand = 0; if (!(etat.ouvert && etat.conv === gid && p.snapshot === true)) recompter(gid); }
       else if (v.hasUnread === false && (neufs.has(gid) || marques.has(gid) || signales.has(gid))) { marques.delete(gid); vuCartes.gids.delete(gid); lu(gid); const c = etat.liste ? etat.liste.find((x) => x.gid === gid) : null; if (c) c.nonLu = false; pastille(); if (etat.ouvert && !etat.conv) dessiner(); }
     }
   }
@@ -951,7 +1030,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     dessiner();
     const r = await lireListe().catch(() => ({ ok: false, msg: 'Lecture impossible : recharge Salesforce (F5).' }));
     etat.lecture = false;
-    if (r.ok) { etat.liste = r.conversations; etat.luA = Date.now(); etat.fils = new Map(); } else if (r.pasPret) etat.pasPret = true; else etat.erreur = r.msg;
+    if (r.ok) { etat.liste = r.conversations; etat.luA = Date.now(); etat.fils = new Map(); horsAcharger(); } else if (r.pasPret) etat.pasPret = true; else etat.erreur = r.msg;
     pastille();
     dessiner();
   }
@@ -987,6 +1066,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   async function envoyer(conv) {
     const texte = (etat.brouillons.get(conv.gid) || '').trim().slice(0, MAX_SMS);
     if (!texte || etat.envoi) return;
+    // A variable left unfilled never reaches a customer.
+    if (VAR_RESTANTE.test(texte)) { etat.envoiErreur = `À compléter avant l’envoi : ${texte.match(VAR_RESTANTE)[0]}`; dessiner(false); return; }
     etat.envoi = conv.gid; etat.envoiErreur = '';
     dessiner(false);
     const parOu = canalEnvoi(conv.gid);
@@ -1112,9 +1193,12 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
         corps.append(el('div', 'barre'), el('div', 'barre'), el('div', 'barre courte'), el('p', 'info', 'La première lecture peut prendre jusqu’à 30 secondes.'));
         return;
       }
-      const visibles = etat.liste.filter(passe);
+      // Always by the time of the last message, newest first, whatever changed since the list was read; the ones
+      // without a message last, by name.
+      const horsVus = horsDeLaListe().filter((c) => !etat.liste.some((x) => x.gid === c.gid));
+      const visibles = [...etat.liste, ...horsVus].sort(parDate).filter(passe);
       for (const c of visibles) {
-        const l = el('button', `ligne${estNeuf(c) ? ' nonlu' : ''}`, null, { type: 'button' });
+        const l = el('button', `ligne${c.hors ? ' hors' : ''}${estNeuf(c) ? ' nonlu' : ''}${c.dernier && estWa(c.dernier.canal) ? ' wa' : ''}`, null, { type: 'button' });
         l.append(el('span', 'avatar', initiales(c.nom)), el('span', 'nom', c.nom, { title: c.nom }), el('span', 'quand', c.dernier ? quandCourt(c.dernier.t) : ''));
         const apercu = c.dernier ? `${c.dernier.entrant ? '' : 'Toi : '}${c.dernier.texte.replace(/\s+/g, ' ') || 'Message sans texte'}` : c.repondu ? 'Aucun message' : '';
         l.append(el('span', 'apercu', apercu, { title: c.dernier ? c.dernier.texte : '' }));
@@ -1259,7 +1343,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
         return;
       }
       if (!b.liste) { corps.append(el('div', 'barre'), el('div', 'barre'), el('div', 'barre courte'), el('p', 'info', 'La lecture de ses conversations peut prendre jusqu’à une minute.')); return; }
-      const visibles = b.liste.filter(passeB);
+      const visibles = [...b.liste].sort(parDate).filter(passeB);
       for (const c of visibles) {
         const attend = c.dernier.entrant;
         const neuf = nonLuBuddy(c.gid);
@@ -1287,6 +1371,39 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     return [tete, outils, corps, pied];
   }
 
+  /* ───────────── Templates: variables filled from Salesforce, as Cockpit does for its e-mails ───────────── */
+  // What a template may hold, offered as one-click chips when writing it. Two for now: the customer's first name and
+  // last name. They are read when the template is used, for the customer of the open conversation only, and land in
+  // the reply field: nothing is sent by a template.
+  const VARIABLES = [
+    ['{{prénom}}', 'Prénom du patient', 'Lu sur son compte Salesforce — ex. « Alice »'],
+    ['{{nom}}', 'Nom du patient', 'Nom de famille lu sur son compte Salesforce — ex. « Essai »'],
+  ];
+  const VAR_FICHE = /\{\{\s*(pr[e\u00e9]nom|nom|voornaam|achternaam)\s*\}\}/i;
+  const VAR_RESTANTE = /\{\{[^{}]{1,40}\}\}/;
+  const REQUETE_MODELE = 'query modele($gid: String) { uiapi { query { Account(where: { GID__c: { eq: $gid } }, first: 1) { edges { node { Id FirstName { value } LastName { value } } } } } } }';
+  /** The first and last name of one customer, from its Salesforce account; null when Salesforce did not answer. */
+  async function donneesModele(conv) {
+    const rep = objet(await aura('c.aura://RecordUiController.executeGraphQL', { queryInput: { operationName: 'modele', query: REQUETE_MODELE, variables: { gid: conv.gid } } }));
+    const lignes = objet(objet(objet(objet(rep.data).uiapi).query).Account).edges;
+    if (!Array.isArray(lignes) || !lignes[0]) return null;
+    const n = objet(objet(lignes[0]).node);
+    const v = (o) => t(objet(o).value, 80).replace(/\s+/g, ' ').trim();
+    return { prenom: v(n.FirstName), nom: v(n.LastName) };
+  }
+  /** A template's text for one customer. A variable without a value stays as written, to be completed by hand. */
+  function remplirModele(texte, conv, d) {
+    const valeurs = [
+      [/\{\{\s*(pr[e\u00e9]nom|voornaam)\s*\}\}/gi, d && d.prenom],
+      [/\{\{\s*(nom|achternaam)\s*\}\}/gi, d && d.nom],
+      // Templates written before the variables: {nom} is the title and full name the Message Center shows.
+      [/(?<!\{)\{(nom|naam|name)\}(?!\})/gi, `${conv.civilite ? `${conv.civilite} ` : ''}${conv.nom}`],
+    ];
+    let sortie = texte;
+    for (const [motif, valeur] of valeurs) if (valeur) sortie = sortie.replace(motif, () => valeur);
+    return sortie;
+  }
+
   /** The tray of the adviser's templates: one click puts a text in the reply, which is still sent by hand. */
   function tiroirModeles(conv) {
     const tiroir = el('div', 'modeles');
@@ -1311,18 +1428,32 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
       });
       const annuler = el('button', 'mod-annuler', 'Annuler', { type: 'button' });
       annuler.addEventListener('click', () => { mod.creation = null; mod.erreur = ''; dessiner(false); });
+      // One click writes a variable where the cursor is.
+      const vars = el('div', 'mod-vars');
+      vars.append(el('span', 'titre', 'Variables remplies depuis Salesforce :'));
+      const poser = (bout) => { const a = texte.selectionStart ?? texte.value.length, b = texte.selectionEnd ?? a; texte.value = (texte.value.slice(0, a) + bout + texte.value.slice(b)).slice(0, MAX_SMS); c.texte = texte.value; pret(); texte.focus(); texte.setSelectionRange(a + bout.length, a + bout.length); };
+      for (const [bout, nomVar, aide] of VARIABLES) { const b = el('button', 'mod-var', nomVar, { type: 'button', title: `${bout} : ${aide}` }); b.addEventListener('click', () => poser(bout)); vars.append(b); }
       const actions = el('div', 'mod-actions');
-      actions.append(el('span', mod.erreur ? 'aide alerte' : 'aide', mod.erreur || 'Écris {nom} là où doit venir le nom du patient. Jamais de vrai nom dans un modèle.'), annuler, garder);
-      tiroir.append(nom, texte, actions);
+      actions.append(el('span', mod.erreur ? 'aide alerte' : 'aide', mod.erreur || 'Jamais de vrai nom dans un modèle : les variables s’en chargent.'), annuler, garder);
+      tiroir.append(nom, texte, vars, actions);
       return tiroir;
     }
     if (!modeles.length) tiroir.append(el('p', 'vide', 'Aucun modèle pour l’instant. Écris un message que tu envoies souvent, puis enregistre-le ici : il sera prêt en un clic.'));
     for (const m of modeles) {
       const ligne = el('div', 'mod-ligne');
       const choisir = el('button', 'mod-choisir', m.nom, { type: 'button', title: m.texte });
-      choisir.addEventListener('click', () => {
-        const qui = `${conv.civilite ? `${conv.civilite} ` : ''}${conv.nom}`;
-        const texte = m.texte.replace(/\{(nom|naam|name)\}/gi, qui);
+      choisir.disabled = !!mod.lecture;
+      if (mod.lecture === m.id) choisir.textContent = `${m.nom} — lecture de la fiche…`;
+      choisir.addEventListener('click', async () => {
+        // The names are asked from Salesforce only when the template holds a variable.
+        let d = null;
+        if (VAR_FICHE.test(m.texte)) {
+          mod.lecture = m.id; dessiner(false);
+          d = await donneesModele(conv);
+          mod.lecture = null;
+          if (etat.conv !== conv.gid) { dessiner(false); return; }
+        }
+        const texte = remplirModele(m.texte, conv, d);
         const deja = etat.brouillons.get(conv.gid) || '';
         etat.brouillons.set(conv.gid, (deja.trim() ? `${deja.replace(/\s+$/, '')} ${texte}` : texte).slice(0, MAX_SMS));
         mod.ouvert = false;
@@ -1381,9 +1512,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
       for (const m of fil.messages) {
         const j = minuit(m.t);
         if (j !== jour) { jour = j; corps.append(el('div', 'jour', jourDuFil(m.t))); }
-        const b = el('div', `bulle ${m.entrant ? 'recu' : 'envoye'}`, m.texte || 'Message sans texte');
+        const b = el('div', `bulle ${m.entrant ? 'recu' : 'envoye'}${estWa(m.canal) ? ' wa' : ''}`, m.texte || 'Message sans texte');
         const statut = !m.entrant && Object.hasOwn(STATUTS, m.statut) ? STATUTS[m.statut] : '';
-        b.append(el('span', '', `${heure(m.t)}${m.canal && m.canal !== 'SMS' ? ` · ${m.canal}` : ''}${statut ? ` · ${statut}` : ''}`));
+        const pied = el('span', '', heure(m.t));
+        // The channel is named on what is not an SMS; WhatsApp also has its own colours.
+        if (estWa(m.canal)) pied.append(' · ', el('b', '', 'WhatsApp')); else if (m.canal && m.canal !== 'SMS') pied.append(` · ${m.canal}`);
+        if (statut) pied.append(` · ${statut}`);
+        b.append(pied);
         corps.append(b);
       }
       if (enBas) requestAnimationFrame(() => { corps.scrollTop = corps.scrollHeight; });
@@ -1404,13 +1539,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
       return [tete, corps, pied];
     }
     // Writing: the text leaves only on the button (or Ctrl+Enter), to the customer named in the field.
-    const pied = el('div', 'pied ecrire');
+    const pied = el('div', `pied ecrire${canalEnvoi(conv.gid) === 'WHATSAPP' ? ' wa' : ''}`);
     const enCours = etat.envoi === conv.gid;
     const champ = el('textarea', 'saisie', null, { rows: '2', maxlength: String(MAX_SMS), placeholder: `SMS à ${conv.nom}…`, 'aria-label': `Écrire un SMS à ${conv.nom}` });
     champ.value = etat.brouillons.get(conv.gid) || '';
     champ.disabled = enCours;
     const envoyerB = el('button', 'envoyer', enCours ? 'Envoi…' : 'Envoyer', { type: 'button', title: `Envoyer ce SMS à ${conv.nom} (Ctrl+Entrée)` });
-    const pret = () => { envoyerB.disabled = !!etat.envoi || !champ.value.trim(); };
+    const pret = () => { envoyerB.disabled = !!etat.envoi || !champ.value.trim() || VAR_RESTANTE.test(champ.value); };
     pret();
     champ.addEventListener('input', () => { etat.brouillons.set(conv.gid, champ.value); pret(); });
     champ.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void envoyer(conv); } });
@@ -1426,7 +1561,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
     if (ENVOI_WHATSAPP && aWhatsApp(conv.gid)) {
       const choix = el('span', 'canal', null, { role: 'group', 'aria-label': 'Canal de la réponse' });
       for (const [v, nom] of [['SMS', 'SMS'], ['WHATSAPP', 'WhatsApp']]) {
-        const b = el('button', '', nom, { type: 'button', 'aria-pressed': String(parOu === v) });
+        const b = el('button', v === 'WHATSAPP' ? 'wa' : '', nom, { type: 'button', 'aria-pressed': String(parOu === v) });
         b.addEventListener('click', () => { canaux.set(conv.gid, v); dessiner(false); });
         choix.append(b);
       }
