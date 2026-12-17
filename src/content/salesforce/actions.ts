@@ -1,4 +1,5 @@
 import type { ActionResult, MailRecipient, StepResult } from '../../shared/types';
+import { choisirParDependances } from './liste-dependante';
 import { remplirListeMultiple } from './liste-multiple';
 import { clickTabByTitle, climbUp, deepAll, expandSection, fillCommentAndSave, inputBehindLabel, isRendered, labelledControl, saveButtonNear, setNativeValue, sleep, textOf, visibleEl, waitFor } from './dom';
 
@@ -159,6 +160,8 @@ async function selectPicklist(labelText: string, valueText: string): Promise<Ste
   const btn = lc.control as HTMLElement | null;
   if (!btn) return { ok: false, msg: `liste introuvable : ${labelText}` };
   if (btn.getAttribute('data-value') === valueText) return { ok: true, msg: `${labelText} déjà à ${valueText}` };
+  // Une liste dépendante reste grisée tant que ses champs de contrôle ne sont pas réglés : elle passe par sa propre fenêtre.
+  if ((btn as HTMLButtonElement).disabled) return choisirParDependances(lc.label, labelText, valueText, () => (labelledControl(labelText)?.control as HTMLElement | null)?.getAttribute('data-value') ?? null);
   btn.click();
   await sleep(250);
   for (let i = 0; i < 15; i++) {
