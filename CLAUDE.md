@@ -170,7 +170,7 @@ Demande de Benjamin (07/12) : intégrer Widget Messages dans Cockpit Benjamin et
 - `public/privacy.html` mis à jour (Messages, formulaire de retours).
 - Point resté ouvert, publié quand même sur décision de Benjamin (11/12), pas encore validé côté audibene : la lecture et l'envoi de SMS passent par le socket interne du Message Center.
 
-## Genre du patient choisi tout seul sur une Opportunité (v1.1.28, 17/12/2026, branche `feature/genre-auto`, PAS PUBLIÉ)
+## Genre du patient choisi tout seul sur une Opportunité (v1.1.28, 17/12/2026, publié le 17/12/2026, PR #79 ; go de Benjamin après essai sur le vrai Salesforce dans la version perso ; pas de Chrome Web Store, il ne s’en sert pas)
 
 Demande de Benjamin : ne plus avoir à cliquer M. / Mme dans Mails. Le panneau le faisait déjà dès que `fiche.genre` était lu (choix présélectionné, note « depuis la fiche », un clic sur l'autre valeur passe devant, sinon « genre requis » et verrou) ; ce qui manquait, c'est la lecture : sur une Piste le genre vient du début de « Nom complet » (« Mme Alice Essai »), mais le titre d'une Opportunité ne porte pas la civilité.
 
