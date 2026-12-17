@@ -1,6 +1,7 @@
 import { type ChampLu, estChampRdv, rdvDepuisChamps } from '../../shared/rdv';
 import type { Fiche, Genre, SfContext, SfPage } from '../../shared/types';
 import { type Lieu, lireLieu } from './adresse';
+import { lireGenreDuCompte } from './civilite';
 import { deepAll, deepGroup, enSerie, expandSection, revenirSur, sleep, sousOngletActifAvec, textOf, valeurChamp, visibleEl, waitFor } from './dom';
 
 /**
@@ -199,6 +200,8 @@ async function lireFiche(withPartner: boolean): Promise<Fiche> {
   // Sur « Partner Search », les champs du patient ne sont pas dans la page : aller les chercher. Seulement sur une Piste ou
   // une Opportunité : ailleurs (page d'un fichier : « Aperçu » / « Détails »), il n'y a pas de patient à lire, et chaque
   // lecture faisait basculer la page d'un sous-onglet à l'autre.
+  // Opportunité : la civilité est sur le compte du patient, pas dans la page. Demandée dès maintenant, attendue à la fin.
+  const genreCompte = page === 'opportunity' ? lireGenreDuCompte(location.origin, recordId) : null;
   const retour = page === 'lead' || page === 'opportunity' ? bascule(lu) : null;
   if (retour) {
     retour.cible.click();
@@ -234,11 +237,12 @@ async function lireFiche(withPartner: boolean): Promise<Fiche> {
   const lieu = codePostalEtVille(lu);
   const rdv = rdvDepuisChamps(champsRdv(lu));
   if (retour) await revenirSur(retour.precedent);
+  const genre = np.genre ?? (genreCompte ? await genreCompte : null);
 
   return {
     page,
     recordId,
-    genre: np.genre,
+    genre,
     prenom: np.prenom,
     nom: np.nom,
     email: email || '',
